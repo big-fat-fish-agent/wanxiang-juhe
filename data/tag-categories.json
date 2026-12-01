@@ -1,0 +1,52 @@
+{
+  "updatedAt": "2026-12-01",
+  "groups": [
+    {
+      "id": "style",
+      "title": "画风",
+      "desc": "线条 / 上色 / 流派 · 可多选",
+      "color": "indigo",
+      "mode": "multi",
+      "tags": [
+        "monochrome",
+        "greyscale",
+        "sketch",
+        "lineart",
+        "watercolor_(medium)",
+        "flat_color",
+        "pixel_art",
+        "chibi",
+        "retro_artstyle",
+        "official_art",
+        "impasto",
+        "realistic"
+      ]
+    },
+    {
+      "id": "era",
+      "title": "年代",
+      "desc": "按年份 / 年代风格 · 单选",
+      "color": "rose",
+      "mode": "single",
+      "tags": [
+        "2026",
+        "2025",
+        "2024",
+        "2023",
+        "2022",
+        "2021",
+        "2020",
+        "2019",
+        "2018",
+        "2017",
+        "2016",
+        "2015",
+        "2000s_(style)",
+        "1990s_(style)",
+        "1980s_(style)",
+        "1970s_(style)",
+        "1960s_(style)"
+      ]
+    }
+  ]
+}

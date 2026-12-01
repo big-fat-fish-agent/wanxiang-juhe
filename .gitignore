@@ -1,0 +1,21 @@
+# 运行时数据 / 个人凭据，永远不要提交
+data/config.json
+data/pixiv-oauth.json
+data/favorites.json
+data/node-path.txt
+data/*.log
+data/tag-index.json.gz
+data/pixiv-tag-dict.json
+data/fusion-state.json
+.cache/
+runtime/
+node_modules/
+docs/
+*.zip
+_shots/
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini

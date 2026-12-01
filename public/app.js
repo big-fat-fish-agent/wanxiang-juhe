@@ -1,0 +1,3474 @@
+/* 万象聚合 · 前端逻辑 */
+(() => {
+  'use strict';
+
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  /** 图片挂了：换成占位符并提示可能原因（每页只提示一次） */
+  let imgWarned = false;
+  window.wxImgFail = (el) => {
+    if (!el || el.dataset.failed) return;
+    el.dataset.failed = '1';
+    el.style.visibility = 'hidden';
+    const box = el.parentElement;
+    if (box && !box.querySelector('.img-fail')) {
+      const d = document.createElement('div');
+      d.className = 'img-fail';
+      d.textContent = '图片加载失败';
+      d.title = '可能原因：需要代理但没开 / 图片已删除 / 源站限流';
+      box.appendChild(d);
+    }
+    if (!imgWarned) {
+      imgWarned = true;
+      toast('部分图片加载失败：多半是代理没开或被源站限流（点图片可在原站打开）', 6000);
+    }
+  };
+  const esc = (s) =>
+    String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+  const CAT = {
+    0: { key: 'general', label: '通用' },
+    1: { key: 'artist', label: '画师' },
+    3: { key: 'copyright', label: '版权' },
+    4: { key: 'character', label: '角色' },
+    5: { key: 'meta', label: '元数据' },
+  };
+  const CAT_ORDER = [1, 3, 4, 0, 5];
+  const RATING_TEXT = { g: '全年龄', s: '敏感', q: '擦边', e: 'R18' };
+  const SRC = {
+    pixiv: { label: 'P站', cls: 'pixiv' },
+    gelbooru: { label: 'G站', cls: 'gelbooru' },
+    danbooru: { label: 'D站', cls: 'danbooru' },
+  };
+
+  const state = {
+    view: 'search',
+    q: '',
+    author: null, // {name, id}：作者模式
+    authorPrevQ: '', // 进作者模式前搜索框里的词，退出时还原
+    page: 1,
+    sort: 'new',
+    rating: 'all',
+    sources: new Set(['pixiv', 'gelbooru', 'danbooru']),
+    posts: [],
+    hasMore: false,
+    loading: false,
+    current: null,
+    pages: [],
+    pageIdx: 0,
+    favorites: [],
+    status: null,
+    wb: { tab: 'positive', pos: [], neg: [], nai: true },
+    invert: { file: null, url: '', result: null, running: false, timer: null },
+    density: localStorage.getItem('bh_density') || 'dense',
+    sideCollapsed: localStorage.getItem('wx_side_collapsed') === '1',
+    uiScale: (() => {
+      const v = Number(localStorage.getItem('wx_ui_font'));
+      return [0.9, 1, 1.12, 1.25].includes(v) ? v : 1;
+    })(),
+    series: {},
+    seriesTried: new Set(),
+    postGroups: new Map(),
+    dsList: [],
+    srcId: '',
+    autoRefresh: localStorage.getItem('wx_autorefresh') !== '0',
+    refreshing: false,
+    refreshTimer: null,
+    pendingNew: [],
+    tagCat: null,
+    recent: JSON.parse(localStorage.getItem('bh_recent') || '[]'),
+    tagSel: {}, // 分类里选中的标签 { groupId: [tag...] }
+  };
+
+  /* ------------------------------------------------------------ 基础 */
+
+  // 本地服务和唤醒器都可能正在冷启动 / 重启，网络层失败自动重试几次
+  const isNetworkError = (err) =>
+    err &&
+    (err.name === 'TypeError' ||
+      /Failed to fetch|NetworkError|Load failed|network|fetch failed/i.test(String(err.message || '')));
+
+  async function api(path, opts = {}) {
+    const tries = opts.retries ?? 4;
+    let lastErr;
+    for (let i = 0; i < tries; i += 1) {
+      try {
+        const res = await fetch(path, {
+          headers: opts.body ? { 'Content-Type': 'application/json' } : undefined,
+          signal: opts.signal || AbortSignal.timeout(90000),
+          ...opts,
+        });
+        let json = {};
+        try {
+          json = await res.json();
+        } catch {
+          /* ignore */
+        }
+        if (!res.ok) {
+          const err = new Error(json?.error?.message || `HTTP ${res.status}`);
+          err.hint = json?.error?.hint || '';
+          err.status = res.status;
+          // 503 = 唤醒器正在拉起服务进程，等一下再试
+          if (res.status === 503 && i < tries - 1) {
+            lastErr = err;
+            await new Promise((r) => setTimeout(r, 900 * (i + 1)));
+            continue;
+          }
+          throw err;
+        }
+        return json;
+      } catch (err) {
+        if (err.status) throw err; // 业务错误不重试
+        if (!isNetworkError(err) || i === tries - 1) {
+          if (isNetworkError(err)) {
+            const e = new Error('连不上本地服务');
+            e.hint = '唤醒器可能没在跑：双击「运行.bat」启动，然后点右上角「刷新」重试';
+            e.network = true;
+            throw e;
+          }
+          throw err;
+        }
+        lastErr = err;
+        await new Promise((r) => setTimeout(r, 400 * Math.pow(2, i))); // 400/800/1600/3200ms 退避
+      }
+    }
+    throw lastErr;
+  }
+
+  let toastTimer;
+  function toast(msg, ms = 2200) {
+    const el = $('#toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => (el.hidden = true), ms);
+  }
+
+  // 统一走服务端代理（带 Referer/Cookie，且有磁盘缓存）；D站再额外保留浏览器直连兜底
+  function imgUrl(url, src) {
+    if (!url) return '';
+    return `/api/img?u=${encodeURIComponent(url)}&src=${encodeURIComponent(src || '')}`;
+  }
+  const debounce = (fn, ms) => {
+    let t;
+    return (...a) => {
+      clearTimeout(t);
+      t = setTimeout(() => fn(...a), ms);
+    };
+  };
+  const fmtDate = (s) => {
+    if (!s) return '';
+    const d = new Date(s);
+    if (Number.isNaN(d.getTime())) return String(s).slice(0, 10);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  };
+  const tagClass = (cat) => CAT[cat]?.key || 'general';
+  const tagLabel = (cat) => CAT[cat]?.label || '通用';
+
+  function tagChip(t, opts = {}) {
+    const cls = tagClass(t.cat);
+    const cn = t.cn ? `<i>${esc(t.cn)}</i>` : '';
+    const count = opts.count && t.count ? `<i>${Number(t.count).toLocaleString()}</i>` : '';
+    return `<span class="tag ${cls}" data-tag="${esc(t.name)}" title="${esc(tagLabel(t.cat))}${t.count ? ' · ' + t.count : ''}"><b>${esc(t.name)}</b>${cn}${count}</span>`;
+  }
+
+  /* ------------------------------------------------------------ 导航 */
+
+  /** 侧栏收窄：只留 LOGO / 图标 / 数据源状态灯 */
+  function applySidebar() {
+    const bar = document.querySelector('.sidebar');
+    if (!bar) return;
+    bar.classList.toggle('collapsed', state.sideCollapsed);
+    const btn = document.getElementById('sideToggle');
+    if (btn) {
+      const tip = state.sideCollapsed ? '展开侧栏' : '收起侧栏（只留图标）';
+      btn.title = tip;
+      btn.setAttribute('aria-label', tip);
+      const label = btn.querySelector('.side-toggle-label');
+      if (label) label.textContent = state.sideCollapsed ? '展开侧栏' : '收起侧栏';
+    }
+  }
+
+  function toggleSidebar() {
+    state.sideCollapsed = !state.sideCollapsed;
+    localStorage.setItem('wx_side_collapsed', state.sideCollapsed ? '1' : '0');
+    applySidebar();
+    // 收窄时把 title 去掉，只留 data-tip 的自定义提示，避免两个提示叠着出现
+    renderSources();
+  }
+
+  /** 界面字体大小：只缩放 UI（侧栏/顶栏/设置/弹窗），作品卡片不动 */
+  const UI_SCALES = [0.9, 1, 1.12, 1.25];
+  function applyUiScale() {
+    const z = UI_SCALES.includes(state.uiScale) ? state.uiScale : 1;
+    document.documentElement.style.setProperty('--ui-zoom', String(z));
+    $$('#cfgUiFont button').forEach((b) => b.classList.toggle('on', Number(b.dataset.scale) === z));
+  }
+
+  function setUiScale(v) {
+    const z = UI_SCALES.includes(v) ? v : 1;
+    state.uiScale = z;
+    localStorage.setItem('wx_ui_font', String(z));
+    applyUiScale();
+  }
+
+  function switchView(view) {
+    state.view = view;
+    $$('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+    ['search', 'invert', 'spell', 'tags', 'fav', 'settings', 'about'].forEach((v) => {
+      $(`#view-${v}`).classList.toggle('hidden', v !== view);
+    });
+    if (view === 'tags') loadTagView();
+    if (view === 'fav') renderFavorites();
+    if (view === 'settings') { loadSettings(); showBuild(); }
+  }
+
+  /* ------------------------------------------------------------ 搜索 */
+
+  // 搜索框里的词 + 分类里选中的标签，一起当成搜索条件
+  function filterTags() {
+    // 'pixiv' 组的标签只给 P站 用，不进 G/D 的筛选条件
+    return Object.entries(state.tagSel)
+      .filter(([k]) => k !== 'pixiv')
+      .flatMap(([, v]) => v);
+  }
+
+  /** P站 词库里勾选的标签 */
+  function pixivTags() {
+    return state.tagSel.pixiv || [];
+  }
+
+  /** 搜索框里用空格分开的纯英文/下划线词，按「多个标签同时搜索」处理 */
+  function typedTags() {
+    const words = String(state.q || '').trim().split(/\s+/).filter(Boolean);
+    if (words.length < 2) return [];
+    const looksLikeTag = (w) => /^[a-z0-9_()'.\-]+$/i.test(w);
+    return words.every(looksLikeTag) ? words : [];
+  }
+  function effectiveQuery() {
+    return [state.q, ...filterTags()].filter(Boolean).join(' ').trim();
+  }
+
+  function searchParams(page) {
+    return new URLSearchParams({
+      q: effectiveQuery(),
+      page: String(page),
+      sort: state.sort,
+      rating: state.rating,
+      sources: [...state.sources].join(','),
+      // 源站可能吃不下这么多标签（D站匿名 2 个），服务端会用 ftags 再校验一次
+      ftags: [...typedTags(), ...filterTags()].join(','),
+      // 用户点了「放宽为满足任一」才带上，默认是严格「全部满足」
+      relax: state.relaxAny ? '1' : '',
+      // 只喂给 P站 的标签（日文标签在 G/D 站没有意义）
+      ptags: pixivTags().join(','),
+      artist: state.author?.name || '',
+      artistId: state.author?.id || '',
+    });
+  }
+
+  /** 退回首页默认流：清掉关键词与翻页状态，重新拉一次默认内容 */
+  function backToHome() {
+    state.q = '';
+    state.author = null;
+    state.page = 0;
+    state.posts = [];
+    state.lastQuery = null;
+    switchView('search');
+    const grid = $('#grid');
+    if (grid) grid.scrollTop = 0;
+    window.scrollTo({ top: 0, behavior: 'instant' });
+    doSearch();
+  }
+
+  // 搜索正在跑的时候再点标签，不能直接丢掉，排到这次结束之后
+  function queueSearch() {
+    state.page = 0;
+    state.relaxAny = false;
+    state.holdAppendUntil = Date.now() + 1500;
+    if (state.loading) {
+      state.pendingSearch = true;
+      return;
+    }
+    doSearch();
+  }
+
+  async function doSearch({ append = false } = {}) {
+    // 搜索条件变了（关键词或筛选）就强制回到第 1 页，避免把新条件的结果接在旧结果后面
+    const qNow = effectiveQuery();
+    if (state.lastQuery !== qNow) {
+      state.lastQuery = qNow;
+      append = false;
+    }
+    if (state.loading) return;
+    state.loading = true;
+    // 卡死保护：万一请求一直不回来，别让界面无限转圈
+    const watchdog = setTimeout(() => {
+      if (!state.loading) return;
+      state.loading = false;
+      const b = $('#loadMoreBtn');
+      if (b) b.disabled = false;
+      try { toast('这次加载卡住了，已自动恢复；再滑一下或点「加载下一页」重试', 6000); } catch { /* 忽略 */ }
+    }, 100000);
+    const beforeCards = cardCount();
+    const page = append ? state.page + 1 : 1;
+    if (!append) state.fillBudget = 0;
+    const statusEl = $('#statusline');
+    $('#loadMoreBtn').disabled = true;
+
+    try {
+      // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
+      const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
+      state.page = page;
+      if (append) {
+        // 翻页时可能和上一页重叠（源站结果有插入/删除），按 uid 去重，避免同一张图出现两次
+        const seen = new Set(state.posts.map((p) => p.uid));
+        state.posts = state.posts.concat((data.posts || []).filter((p) => !seen.has(p.uid)));
+      } else {
+        state.posts = data.posts;
+      }
+      state.hasMore = Boolean(data.hasMore);
+
+      const failedList = Object.entries(data.sources || {})
+        .filter(([, v]) => !v.ok)
+        .map(([k, v]) => ({
+          key: k,
+          label: SRC[k]?.label || k,
+          text: (v.error || v.note || '失败') + (v.hint ? ' · ' + v.hint : ''),
+          hint: v.hint || '',
+        }));
+      // 只有一两个源失败时直接把原因写出来，省得去猜；多个失败就收成一个药丸
+      const failed = failedList.map((x) => x.label + '：' + x.text);
+      const pills = failedList.length
+        ? failedList.length <= 2
+          ? failedList
+              .map(
+                (x) => `<span class="pill bad" title="${esc(x.text)}">${esc(x.label)}：${esc(x.text.slice(0, 46))}${x.text.length > 46 ? '…' : ''}</span>`
+              )
+              .join('')
+          : `<span class="pill bad" title="${esc(failed.join('\n'))}">${failedList.length} 个源失败</span>`
+        : '';
+      const endMark = state.hasMore ? '' : ' · 已到底';
+      // 同时满足的太少（或放宽模式下补了不少）：给个可点的说明
+      const picked = filterTags().length;
+      let relaxPill = '';
+      if (data.relaxed) {
+        relaxPill = '<span class="pill warn" title="当前显示的是「满足任一标签」的结果，同时满足多个标签的排在前面">已放宽：满足任一标签</span>';
+      } else if (picked >= 2 && Number(data.strictCount || 0) < 24) {
+        relaxPill = `<button class="pill warn" id="relaxBtn" title="同时满足这几个标签的只有 ${data.strictCount || 0} 张，点一下改成「满足任一标签」继续刷">只有 ${data.strictCount || 0} 张同时满足 · 点此放宽</button>`;
+      }
+      statusEl.innerHTML = `${pills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
+      const rb = $('#relaxBtn');
+      if (rb) {
+        rb.addEventListener('click', () => {
+          state.relaxAny = true;
+          state.page = 0;
+          state.posts = [];
+          doSearch();
+        });
+      }
+
+      const allFailed = Object.values(data.sources || {}).every((v) => !v.ok);
+      if (allFailed) {
+        const why = Object.values(data.sources || {}).map((v) => v.error || v.note).filter(Boolean)[0] || '';
+        toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
+      }
+      renderCards($('#grid'), state.posts);
+      $('#empty').hidden = state.posts.length > 0;
+      // 选了多个分类标签却没结果：提示是"条件太严"，不是"没连上"
+      if (!state.posts.length && filterTags().length) {
+        $('#empty').innerHTML =
+          `<b>没有同时满足这 ${filterTags().length} 个标签的作品</b>` +
+          '<span>标签是「且」的关系，去掉一两个再试；D站匿名账号最多同时用 2 个标签。</span>';
+      }
+      $('#loadMoreBtn').hidden = !state.hasMore;
+      updateGridEnd();
+      renderQuickTags(!state.q);
+      renderFilterBar();
+      updateSearchLimit();
+      if (state.q) pushRecent(state.q);
+      // 这一页几乎没进新卡片（筛选把结果筛掉了），自动再翻一页
+      if (append && state.hasMore) {
+        const added = cardCount() - beforeCards;
+        if (added >= gridCols()) state.fillBudget = 0; // 正常加载，额度重置
+        // 哨兵还停在可视范围内（说明没铺满屏幕），继续往下翻
+        const sent = $('#scrollSentinel');
+        const stillVisible = sent && sent.getBoundingClientRect().top < window.innerHeight + 900;
+        if (added < gridCols() || stillVisible) scheduleFill();
+      }
+    } catch (err) {
+      const msg = err.network ? `${err.message}` : `搜索失败：${err.message}`;
+      const hint = err.hint ? `<span class="pill">${esc(err.hint)}</span>` : '';
+      statusEl.innerHTML = `<span class="pill bad">${esc(msg)}</span>${hint}`;
+      toast('搜索失败：' + err.message);
+    } finally {
+      clearTimeout(watchdog);
+      state.loading = false;
+      $('#loadMoreBtn').disabled = false;
+      // 加载期间用户又点了筛选/搜索：现在补跑
+      if (state.pendingSearch) {
+        state.pendingSearch = false;
+        setTimeout(() => doSearch(), 0);
+      }
+    }
+    if (!append) ensureRows(5).then(() => ensureSeriesInfo());
+    else ensureSeriesInfo();
+  }
+
+  /** 到底了就说清楚：没结果 / 就这么多 / 放宽后也就这些 */
+  function updateGridEnd() {
+    const el = $('#gridEnd');
+    if (!el) return;
+    const n = state.posts.length;
+    if (state.hasMore || !n) {
+      el.hidden = true;
+      el.textContent = '';
+      return;
+    }
+    el.hidden = false;
+    if (state.relaxAny) {
+      el.textContent = `已经到底了 · 放宽后共 ${n} 张（满足任一标签）`;
+    } else if (filterTags().length >= 2) {
+      el.textContent = `已经到底了 · 同时满足这 ${filterTags().length} 个标签的只有 ${n} 张`;
+    } else {
+      el.textContent = `已经到底了 · 共 ${n} 张`;
+    }
+  }
+
+  /* 首屏至少 5 行 / 100 张卡：不够就自动续翻 */
+  function gridCols() {
+    const tpl = getComputedStyle($('#grid')).gridTemplateColumns;
+    const n = tpl.split(/\s+/).filter(Boolean).length;
+    return n || 1;
+  }
+  const MIN_CARDS = 60;
+  function cardCount() {
+    return groupEntries(state.posts).length;
+  }
+  async function ensureRows(min = 5) {
+    let guard = 0;
+    let emptyStreak = 0;
+    // 筛选很严时，前面几页可能被筛成空页，不能一遇到空页就停
+    while (!state.loading && state.hasMore && guard < 12) {
+      const cards = cardCount();
+      if (cards >= MIN_CARDS && Math.ceil(cards / gridCols()) >= min) break;
+      guard += 1;
+      const before = state.posts.length;
+      await doSearch({ append: true });
+      if (state.posts.length === before) {
+        emptyStreak += 1;
+        if (emptyStreak >= 4) break;
+      } else {
+        emptyStreak = 0;
+      }
+    }
+  }
+
+  /** 一页几乎没进新卡片时，自动再往后翻一页，避免筛选后"卡住不加载" */
+  function scheduleFill() {
+    if (state.view !== 'search' || !state.hasMore) return;
+    if ((state.fillBudget || 0) >= 6) return;
+    state.fillBudget = (state.fillBudget || 0) + 1;
+    setTimeout(() => {
+      if (!state.loading && state.hasMore && state.view === 'search') doSearch({ append: true });
+    }, 220);
+  }
+
+  /* 滑到底自动续加载 */
+  function setupInfiniteScroll() {
+    const sentinel = $('#scrollSentinel');
+    if (!sentinel || !('IntersectionObserver' in window)) return;
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (!entries.some((e) => e.isIntersecting)) return;
+        if (state.view !== 'search' || state.loading || !state.hasMore) return;
+        doSearch({ append: true });
+      },
+      { rootMargin: '900px 0px' }
+    );
+    io.observe(sentinel);
+  }
+
+  /* 关网页就清图片缓存 + 通知唤醒器关服务：下次打开重新唤醒 */
+  const PAGE_SID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  function wakerPing() {
+    // 只在页面可见时心跳：切到后台就不再保活，让唤醒器把服务进程收掉
+    if (document.visibilityState !== 'visible') return;
+    try {
+      fetch('/__waker/ping', { method: 'POST', body: PAGE_SID, keepalive: true }).catch(() => {});
+    } catch {
+      /* 没有唤醒器时忽略 */
+    }
+  }
+  wakerPing();
+  setInterval(wakerPing, 12000);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') wakerPing();
+  });
+  window.addEventListener('pagehide', () => {
+    // 默认不清缓存（cacheAutoClear 默认 false），只有用户显式打开才清
+    if (state.cacheAutoClear) {
+      try {
+        navigator.sendBeacon('/api/cache/clear');
+      } catch {
+        /* 忽略 */
+      }
+    }
+    try {
+      navigator.sendBeacon('/__waker/bye', PAGE_SID);
+    } catch {
+      /* 忽略 */
+    }
+  });
+
+  function applyDensity() {    document.body.classList.toggle('dense', state.density === 'dense');
+    document.body.classList.toggle('comfort', state.density === 'comfort');
+    const btn = $('#densityBtn');
+    if (btn) btn.textContent = state.density === 'dense' ? '紧密' : '舒适';
+    localStorage.setItem('bh_density', state.density);
+  }
+
+  let quickCache = null;
+  let catCache = null;
+
+  const fmtCount = (n) => {
+    if (!n) return '';
+    if (n >= 10000) {
+      const r = Math.round((n / 10000) * 10) / 10;
+      return (r >= 10 ? Math.round(r) : r.toFixed(1)) + '万';
+    }
+    if (n >= 1000) return (n / 1000).toFixed(1) + 'k';
+    return String(n);
+  };
+
+  /** 自定常用标签 · 上半区：标签词库的标签（只给 G/D 站用） */
+  function customGroup() {
+    return {
+      id: 'custom',
+      title: '自定常用标签 · 词库',
+      desc: '从标签词库钉的 · 只能配 G/D 站',
+      color: 'teal',
+      mode: 'multi',
+      tags: state.customTags,
+    };
+  }
+
+  /** 自定常用标签 · 下半区：P站 词库的标签（只给 P站 用） */
+  function pixivGroup() {
+    return {
+      id: 'pixiv',
+      title: '自定常用标签 · P站',
+      desc: '从 P站 词库钉的 · 只能配 P站',
+      color: 'violet',
+      mode: 'multi',
+      tags: (state.pixivTags || []).map((x) => ({ name: x.tag, cn: x.cn, label: x.tag })),
+    };
+  }
+
+  /** 从服务端拉一次自定标签（名字 + 中文 + 数量） */
+  async function loadCustomTags() {
+    try {
+      const d = await api('/api/custom-tags');
+      state.customTags = d.items || [];
+    } catch {
+      state.customTags = state.customTags || [];
+    }
+  }
+
+  /** 已收藏的 P站标签 */
+  async function loadPixivTags() {
+    try {
+      const d = await api('/api/pixiv-tags');
+      state.pixivTags = d.saved || [];
+    } catch {
+      state.pixivTags = state.pixivTags || [];
+    }
+  }
+
+  /** 加/删自定标签，刷新这一栏 */
+  /** 加/删自定标签（三语合一：en 词库标签，ja P站标签，cn 中文名）；entry 可以是字符串或 {en,ja,cn} */
+  async function changeCustomTag(entry, action) {
+    const payload =
+      typeof entry === 'string' ? { en: entry, action } : { en: entry.en, action };
+    try {
+      const d = await api('/api/custom-tags', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      state.customTags = d.items || [];
+    } catch (err) {
+      toast(err.message || '操作失败');
+      return;
+    }
+    // 被删掉的标签如果正在参与筛选，也一起清掉
+    const sel = state.tagSel.custom || [];
+    const alive = new Set(state.customTags.map((t) => t.en).filter(Boolean));
+    const next = sel.filter((n) => alive.has(n));
+    if (next.length) state.tagSel.custom = next;
+    else delete state.tagSel.custom;
+
+    const pixAlive = new Set(state.customTags.map((t) => t.ja).filter(Boolean));
+    state.pixivSel = (state.pixivSel || []).filter((n) => pixAlive.has(n));
+
+    renderHomeCats(true);
+    syncCatSelection();
+    renderFilterBar();
+    if (sel.length !== next.length) queueSearch();
+  }
+
+  async function renderHomeCats(show) {
+    const box = $('#homeTagCats');
+    if (!show && !filterTags().length) {
+      box.hidden = true;
+      return;
+    }
+    if (!catCache) {
+      try {
+        catCache = await api('/api/tag-categories');
+      } catch {
+        catCache = { groups: [] };
+      }
+      await loadCustomTags();
+      await loadPixivTags();
+    }
+    if (!catCache?.groups?.length && !state.customTags.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML =
+      `<div class="cats-head"><b>标签分类</b><span>点标签叠加筛选，再点一次取消；年代只能选一个</span></div>` +
+      [customGroup(), pixivGroup(), ...(catCache?.groups || [])]
+        .map(
+          (g) => `<div class="cat-row" data-color="${esc(g.color || 'teal')}" data-group="${esc(g.id)}">
+            <div class="cat-label"><b>${esc(g.title)}</b><span title="${esc(g.desc || '')}">${esc(g.desc || '')}</span></div>
+            <div class="cat-tags">${
+              g.id === 'custom'
+                ? (state.customTags || [])
+                    .map((t) => {
+                      const on = (state.tagSel.custom || []).includes(t.en);
+                      return `<button class="cat-tag custom${on ? ' selected' : ''}" data-en="${esc(t.en || '')}" data-cn="${esc(t.cn || '')}" title="${esc([t.cn, t.en].filter(Boolean).join(' / '))}"><b>${esc(t.label || t.cn || t.en)}</b>${t.count ? `<i>${fmtCount(t.count)}</i>` : ''}<span class="untag" title="从这里移除">×</span></button>`;
+                    })
+                    .join('')
+                : ''
+            }${
+              g.id !== 'custom'
+                ? g.tags && g.tags.length
+                  ? displayTags(g)
+                      .map(
+                        (t) =>
+                          `<button class="cat-tag${isSelected(g.id, t.name) ? ' selected' : ''}" data-group="${esc(g.id)}" data-mode="${esc(g.mode || 'multi')}" data-tag="${esc(t.name)}" title="${esc(t.name)}"><b>${esc(t.cn || t.name)}</b><i>${fmtCount(t.count)}</i>${g.id === 'pixiv' ? '<span class="untag" title="从这里移除">×</span>' : ''}</button>`
+                      )
+                      .join('')
+                  : ''
+                : !(state.customTags || []).length
+                ? '<span class="cat-empty">还没有标签，点右边的「＋ 添加」从标签词库挑</span>'
+                : ''
+            }</div>
+            ${g.id === 'custom' ? '<button class="cat-add" data-add="index" title="从标签词库添加"><b>＋</b>添加</button>' : ''}
+            ${g.id === 'pixiv' ? '<button class="cat-add" data-add="pixiv" title="从 P站 词库添加"><b>＋</b>添加</button>' : ''}
+          </div>`
+        )
+        .join('');
+    $$('.cat-tag', box).forEach((b) =>
+      b.addEventListener('click', (e) => {
+        if (e.target.closest('.untag')) return;
+        // 词库标签：只作用于 G/D；选它就清掉 P站 那边的选择
+        if (b.dataset.en) {
+          const wantOn = !b.classList.contains('selected');
+          const cur = new Set(state.tagSel.custom || []);
+          if (wantOn) {
+            cur.add(b.dataset.en);
+            delete state.tagSel.pixiv;
+            state.pixivSel = [];
+          } else {
+            cur.delete(b.dataset.en);
+          }
+          if (cur.size) state.tagSel.custom = [...cur];
+          else delete state.tagSel.custom;
+          syncCatSelection();
+          renderFilterBar();
+          queueSearch();
+          return;
+        }
+        toggleTag(b.dataset.group, b.dataset.mode, b.dataset.tag);
+      })
+    );
+    $$('.untag', box).forEach((x) =>
+      x.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const chip = x.closest('.cat-tag');
+        if (chip?.dataset.group === 'pixiv') {
+          removePixivTag(chip.dataset.tag);
+          return;
+        }
+        changeCustomTag(chip?.dataset.en || '', 'remove');
+      })
+    );
+    $$('.cat-add', box).forEach((btn) =>
+      btn.addEventListener('click', () => openTagPicker(btn.dataset.add === 'pixiv' ? 'pixiv' : 'index'))
+    );
+    requestAnimationFrame(() => trimCatRows(box));
+    setTimeout(() => trimCatRows(box), 120);
+    if (!window.__catResizeBound) {
+      window.__catResizeBound = true;
+      let t = 0;
+      window.addEventListener('resize', () => {
+        clearTimeout(t);
+        t = setTimeout(() => trimCatRows(), 160);
+      });
+    }
+  }
+
+  /** 一行放不下就裁掉：先按使用量从多到少排（年代保持时间顺序） */
+  function displayTags(g) {
+    const list = Array.isArray(g.tags) ? [...g.tags] : [];
+    if (g.id === 'era') return list;
+    return list.sort((x, y) => (y.count || 0) - (x.count || 0));
+  }
+
+  /** 把超出容器宽度的标签藏起来，保证每组只占一行 */
+  function trimCatRows(scope = document) {
+    const rows = scope.querySelectorAll('#homeTagCats .cat-tags');
+    rows.forEach((row) => {
+      const chips = [...row.querySelectorAll('.cat-tag')];
+      chips.forEach((c) => (c.hidden = false));
+      const rowRight = row.getBoundingClientRect().right;
+      const limit = rowRight - 2;
+      chips.forEach((chip) => {
+        const r = chip.getBoundingClientRect();
+        if (r.right > limit) chip.hidden = true;
+      });
+    });
+  }
+
+  function isSelected(group, tag) {
+    return (state.tagSel[group] || []).includes(tag);
+  }
+
+  function toggleTag(group, mode, tag) {
+    // 词库标签与 P站 标签互斥：选了这边就清掉那边
+    if (group === 'pixiv') {
+      delete state.tagSel.custom;
+      delete state.pixivSel;
+    } else if (group === 'custom') {
+      delete state.tagSel.pixiv;
+    }
+    const cur = state.tagSel[group] || [];
+    if (cur.includes(tag)) {
+      state.tagSel[group] = cur.filter((x) => x !== tag);
+    } else if (mode === 'single') {
+      state.tagSel[group] = [tag]; // 单选：替换掉同组旧的
+    } else {
+      state.tagSel[group] = [...cur, tag];
+    }
+    if (!state.tagSel[group].length) delete state.tagSel[group];
+    syncCatSelection();
+    updateSearchLimit();
+    renderFilterBar();
+    // 有筛选条件就按条件搜，全部取消就回到首页默认流
+    queueSearch();
+  }
+
+  // 只更新按钮的高亮状态，不重建 DOM（避免滚动位置跳动）
+  function syncCatSelection() {
+    $$('#homeTagCats .cat-tag').forEach((b) => {
+      // 自定常用标签没有 data-group，单独判断（含英文名与日文名两条通道）
+      if (b.dataset.en || b.dataset.ja) {
+        const on =
+          (b.dataset.en && (state.tagSel.custom || []).includes(b.dataset.en)) ||
+          (b.dataset.ja && (state.pixivSel || []).includes(b.dataset.ja));
+        b.classList.toggle('selected', Boolean(on));
+        return;
+      }
+      b.classList.toggle('selected', isSelected(b.dataset.group, b.dataset.tag));
+    });
+  }
+
+  /** 选中/输入超过 2 个标签时，把 D站 的限制说清楚 */
+  function updateSearchLimit() {
+    const el = document.getElementById('searchLimit');
+    if (!el) return;
+    const n = [...typedTags(), ...filterTags()].length;
+    if (n > 2) {
+      el.textContent = `ⓘ 已选 ${n} 个标签：D站只能用到最稀少的 2 个`;
+      el.classList.add('warn');
+      el.title =
+        'D站（Danbooru）匿名账号一条查询最多 2 个标签，多出来的会被丢掉。' +
+        '所以「标签分类」这种多标签筛选在 D站上不准，精确筛选建议靠 G站，或直接在搜索框输两个标签。';
+    } else {
+      el.textContent = 'ⓘ D站限 2 个标签';
+      el.classList.remove('warn');
+      el.title =
+        'D站（Danbooru）匿名账号一条查询最多 2 个标签，多出来的会被丢掉；' +
+        '这类站点对标签数量有硬限制，不适合用多标签分类来查。';
+    }
+  }
+
+  function renderFilterBar() {
+    const bar = $('#filterBar');
+    if (!bar) return;
+    const picked = [];
+    for (const g of catCache?.groups || []) {
+      for (const t of state.tagSel[g.id] || []) {
+        const hit = (g.tags || []).find((x) => (x.name || x) === t);
+        picked.push({ group: g.id, tag: t, label: hit?.cn || t });
+      }
+    }
+    const authorChip = state.author
+      ? `<button class="fb-tag fb-author" title="点一下退出作者模式">作者：${esc(state.author.name)}<i>×</i></button>`
+      : '';
+    if (!picked.length && !state.author) {
+      bar.hidden = true;
+      bar.innerHTML = '';
+      return;
+    }
+    bar.hidden = false;
+    bar.innerHTML =
+      '<span class="fb-label">筛选</span>' +
+      authorChip +
+      picked
+        .map(
+          (p) =>
+            `<button class="fb-tag" data-group="${esc(p.group)}" data-tag="${esc(p.tag)}" title="点一下取消">${esc(p.label)}<i>×</i></button>`
+        )
+        .join('') +
+      '<button class="fb-clear">清空</button>';
+    $$('.fb-tag', bar).forEach((b) =>
+      b.addEventListener('click', () => toggleTag(b.dataset.group, 'multi', b.dataset.tag))
+    );
+    bar.querySelector('.fb-author')?.addEventListener('click', () => {
+      state.author = null;
+      renderFilterBar();
+      queueSearch();
+    });
+    bar.querySelector('.fb-clear')?.addEventListener('click', () => {
+      state.tagSel = {};
+      state.author = null;
+      syncCatSelection();
+      renderFilterBar();
+      queueSearch();
+    });
+  }
+
+  async function renderQuickTags(show) {
+    const box = $('#quickTags');
+    renderHomeCats(show);
+    if (!show) {
+      box.hidden = true;
+      return;
+    }
+    if (!quickCache) {
+      try {
+        const hot = await api('/api/tags/hot?limit=10');
+        quickCache = (hot.items || []).map((t) => ({ name: t.name, cn: t.cn, count: t.count }));
+      } catch {
+        quickCache = [];
+      }
+    }
+    if (!quickCache.length) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML =
+      '<span class="label">热门标签</span>' +
+      quickCache.map((t) => `<button class="quick-tag" data-tag="${esc(t.name)}">${esc(t.cn || t.name)}</button>`).join('');
+    $$('.quick-tag', box).forEach((b) => b.addEventListener('click', () => searchTag(b.dataset.tag)));
+  }
+
+  /** 作者名 / 作者 ID / 作者主页地址：G/D 站的 artist 字段常为空，作者在「画师」类标签里 */
+  function authorNameOf(p) {
+    const tag = (p.tags || []).find((x) => Number(x.cat) === 1)?.name || '';
+    return p.artist?.name || tag || '';
+  }
+  function authorIdOf(p) {
+    return p.artist?.id || '';
+  }
+  function authorHomeOf(p) {
+    const name = authorNameOf(p);
+    if (!name) return '';
+    const id = authorIdOf(p);
+    if (p.source === 'pixiv') {
+      return id
+        ? `https://www.pixiv.net/users/${id}`
+        : `https://www.pixiv.net/search/users?word=${encodeURIComponent(name)}`;
+    }
+    if (p.source === 'danbooru') return `https://danbooru.donmai.us/posts?tags=${encodeURIComponent(name)}`;
+    return `https://gelbooru.com/index.php?page=post&s=list&tags=${encodeURIComponent(name)}`;
+  }
+
+  function cardHTML(p) {
+    const meta = SRC[p.source] || { label: p.source, cls: '' };
+    const artistTag = (p.tags || []).find((x) => Number(x.cat) === 1)?.name || '';
+    const artistName = authorNameOf(p) || artistTag;
+    const artistId = authorIdOf(p);
+    const artist = artistName ? esc(artistName) : '';
+    const artistHome = authorHomeOf(p);
+    const date = fmtDate(p.createdAt);
+    const tagTitle = (p.tags || []).slice(0, 3).map((t) => t.cn || t.name).join(' · ');
+    // 底部标签也按 作品 → 角色 → 特征 排（画师在 meta 行显示，不重复放这里）
+    const tagRank = (t) => (t.cat === 3 ? 0 : t.cat === 4 ? 1 : t.cat === 1 ? 9 : 2);
+    const orderedTags = (p.tags || []).filter((t) => t.cat !== 1).sort((x, y) => tagRank(x) - tagRank(y));
+    const active = [...typedTags(), ...filterTags()];
+    const hitNames = active.filter((t) => (p.tags || []).some((x) => String(x.name).toLowerCase() === String(t).toLowerCase()));
+    const hitSet = new Set(hitNames.map((x) => String(x).toLowerCase()));
+    const hitChips = (p.tags || [])
+      .filter((t) => hitSet.has(String(t.name).toLowerCase()))
+      .map((t) => `<span class="mini-tag hl">${esc(t.cn || t.name)}</span>`)
+      .join('');
+    const restChips = orderedTags
+      .filter((t) => !hitSet.has(String(t.name).toLowerCase()))
+      .slice(0, 3)
+      .map((t) => `<span class="mini-tag">${esc(t.cn || t.name)}</span>`)
+      .join('');
+    const tags = hitChips + restChips;
+    const tagsClass = hitChips ? 'card-tags hit' : 'card-tags';
+    // 站方给的分类：作品名 → 角色 → 特征
+    const tCopy = (p.tags || []).find((t) => t.cat === 3);
+    const tChar = (p.tags || []).find((t) => t.cat === 4);
+    const tFeat = (p.tags || []).filter((t) => t.cat !== 1 && t.cat !== 3 && t.cat !== 4).slice(0, 3);
+    const clsLine = [tCopy, tChar, ...tFeat]
+      .filter(Boolean)
+      .map((t) => t.cn || t.name)
+      .join(' · ');
+    const ownTitle = String(p.title || '').trim();
+    const img = imgUrl(p.thumb || p.preview, p.source);
+    const fb = (p.tags || []).slice(0, 2).map((t) => t.cn || t.name).join(' · ');
+    return `
+      <article class="card" data-uid="${esc(p.source + ':' + p.id)}" data-source="${esc(p.source)}" data-id="${esc(p.id)}">
+        <div class="card-img" data-fb="${esc(fb)}">
+          <span class="badge ${meta.cls}">${meta.label}</span>
+          <span class="rating-dot ${esc(p.rating || 'g')}" title="${esc(RATING_TEXT[p.rating] || '')}"></span>
+          <span class="ph">◻</span>
+          ${artist ? `<button type="button" class="card-author-btn" data-author="${esc(artistName)}" data-author-id="${esc(artistId)}" title="只看这个作者的作品">同作者</button>` : ''}
+          ${img ? `<img loading="lazy" decoding="async" src="${img}" alt="" onerror="wxImgFail(this)" />` : ''}
+        </div>
+        <div class="card-body">
+          ${ownTitle ? `<div class="card-title" title="${esc(ownTitle)}">${esc(ownTitle)}</div>` : ''}
+          ${clsLine ? `<div class="card-cls" title="${esc(clsLine)}">${esc(clsLine)}</div>` : ''}
+          <div class="card-meta">${artist ? `<a class="author-link" href="${esc(artistHome)}" target="_blank" rel="noopener noreferrer" title="打开作者主页">${artist}</a><span class="dot"></span>` : ''}<span>${date || ''}</span></div>
+          <div class="${tagsClass}">${tags}</div>
+        </div>
+      </article>`;
+  }
+
+  /* 把同一 P站系列（共用一个 series 页面）的多个作品收成一张合集卡 */
+  function seriesOf(p) {
+    return p.source === 'pixiv' ? state.series[p.id] || null : null;
+  }
+
+  // D站/G站里同一件原作的多个分页：它们共用同一个 source 链接（通常是 pixiv 作品页）
+  const IMG_EXT_RE = /\.(jpg|jpeg|png|gif|webp|avif)(\?|$)/i;
+  // 只认「作品/帖子页」形态的链接，避免把画师主页、图床直链也当成同一件图合并
+  const WORK_URL_RE =
+    /(pixiv\.net\/(?:en\/)?artworks\/\d+|pixiv\.net\/member_illust\.php|(?:x|twitter)\.com\/[^/]+\/status\/\d+|deviantart\.com\/.+\/art\/|artstation\.com\/artwork|weibo\.com\/\d+\/|bilibili\.com\/opus\/\d+|fanbox\.cc\/.+\/posts\/\d+|patreon\.com\/posts\/\d+|\/posts?\/[0-9a-z_-]{5,}|\/artwork\/[0-9a-z_-]{4,}|\/status\/\d+|\/illust\/\d+|\/p\/[0-9a-z_-]{6,})/i;
+  function originOf(p) {
+    if (p.source === 'pixiv') return '';
+    const raw = String(p.extra?.source || '').trim();
+    if (!/^https?:\/\//i.test(raw)) return '';
+    if (IMG_EXT_RE.test(raw)) return '';
+    if (!WORK_URL_RE.test(raw)) return '';
+    return raw.replace(/[?#].*$/, '');
+  }
+
+  function groupEntries(posts) {
+    const bySeries = new Map();
+    for (const p of posts) {
+      const info = seriesOf(p);
+      if (!info?.seriesId) continue;
+      if (!bySeries.has(info.seriesId)) bySeries.set(info.seriesId, { info, members: [] });
+      bySeries.get(info.seriesId).members.push(p);
+    }
+
+    /* D站/G站：同一个原始帖子（source 链接相同）或同一组父子帖（parent_id 相同）
+       都视为「共用一个网页」，用并查集合并成一组。 */
+    const uf = new Map();
+    const find = (x) => {
+      let r = x;
+      while (uf.get(r) && uf.get(r) !== r) r = uf.get(r);
+      let c = x;
+      while (uf.get(c) && uf.get(c) !== c) { const n = uf.get(c); uf.set(c, r); c = n; }
+      return r;
+    };
+    const union = (a, b) => {
+      if (!uf.has(a)) uf.set(a, a);
+      if (!uf.has(b)) uf.set(b, b);
+      const ra = find(a), rb = find(b);
+      if (ra !== rb) uf.set(ra, rb);
+    };
+    for (const p of posts) if (!uf.has(p.uid)) uf.set(p.uid, p.uid);
+
+    const byId = new Map(posts.map((p) => [p.id, p]));
+    const byOrigin = new Map();
+    for (const p of posts) {
+      const o = originOf(p);
+      if (o) {
+        if (!byOrigin.has(o)) byOrigin.set(o, []);
+        byOrigin.get(o).push(p);
+        union(p.uid, byOrigin.get(o)[0].uid);
+      }
+      // 父子帖：子帖 parent_id 指向父帖 id
+      if (p.parentId) {
+        const parentPost = byId.get(p.parentId);
+        if (parentPost) union(p.uid, parentPost.uid);
+        else {
+          const key = 'parent:' + p.parentId;
+          if (!uf.has(key)) uf.set(key, key);
+          union(p.uid, key);
+        }
+      }
+    }
+
+    const clusters = new Map();
+    for (const p of posts) {
+      const root = find(p.uid);
+      if (!clusters.has(root)) clusters.set(root, []);
+      clusters.get(root).push(p);
+    }
+    state.postGroups = new Map();
+    for (const [root, members] of clusters) {
+      if (members.length < 2) continue;
+      const key = originOf(members[0]) || root;
+      members.sort((a, b) => {
+        const pa = a.parentId ? 1 : 0;
+        const pb = b.parentId ? 1 : 0;
+        if (pa !== pb) return pa - pb; // 父帖（整图）排最前
+        return Number(a.id) - Number(b.id);
+      });
+      state.postGroups.set(key, members);
+      state.postGroups.set(root, members);
+    }
+
+    const used = new Set();
+    const seenMd5 = new Set();
+    const out = [];
+    const emitted = new Set();
+    for (const p of posts) {
+      // 完全同一张图（同站同 md5）只留一张
+      if (p.md5) {
+        const key = p.source + ':' + p.md5;
+        if (seenMd5.has(key)) continue;
+        seenMd5.add(key);
+      }
+      const root = find(p.uid);
+      const members = clusters.get(root);
+      if (members && members.length > 1) {
+        if (emitted.has(root)) continue;
+        emitted.add(root);
+        out.push({ kind: 'posts', key: originOf(members[0]) || root, members });
+        continue;
+      }
+      const info = seriesOf(p);
+      const g = info?.seriesId ? bySeries.get(info.seriesId) : null;
+      if (g && g.members.length > 1) {
+        if (used.has(g.info.seriesId)) continue;
+        used.add(g.info.seriesId);
+        g.members.sort(
+          (a, b) => (state.series[a.id]?.order ?? 1e9) - (state.series[b.id]?.order ?? 1e9)
+        );
+        out.push({ kind: 'collection', series: g.info, members: g.members });
+      } else if ((p.extra?.pageCount || 1) > 1) {
+        out.push({ kind: 'pages', post: p, count: p.extra.pageCount });
+      } else {
+        out.push({ kind: 'post', post: p });
+      }
+    }
+    return out;
+  }
+
+  function collectionCardHTML(entry) {
+    const isSeries = entry.kind === 'collection';
+    const isPosts = entry.kind === 'posts';
+    const series = isSeries ? entry.series : null;
+    const post = isSeries ? entry.members[0] : isPosts ? entry.members[0] : entry.post;
+    const count = isSeries ? series.total || entry.members.length : isPosts ? entry.members.length : entry.count;
+    const cover = isSeries ? series.cover || post.thumb || post.preview : post.thumb || post.preview;
+    const title = isSeries ? series.title || '未命名合集' : post.title || `#${post.id}`;
+    const cCopy = (post.tags || []).find((t) => t.cat === 3);
+    const cChar = (post.tags || []).find((t) => t.cat === 4);
+    const cFeat = (post.tags || []).filter((t) => t.cat !== 1 && t.cat !== 3 && t.cat !== 4).slice(0, 3);
+    const cLine = [cCopy, cChar, ...cFeat]
+      .filter(Boolean)
+      .map((t) => t.cn || t.name)
+      .join(' · ');
+    const cTitle = String(post.title || (isSeries ? series.title : '') || '').trim();
+    // 命中当前筛选的标签，绿色高亮展示
+    const cActive = [...typedTags(), ...filterTags()].map((x) => String(x).toLowerCase());
+    const cHitChips = (post.tags || [])
+      .filter((t) => cActive.includes(String(t.name).toLowerCase()))
+      .map((t) => `<span class="mini-tag hl">${esc(t.cn || t.name)}</span>`)
+      .join('');
+    const author = isSeries ? series.author : post.artist?.name || '';
+    const attr = isSeries
+      ? `data-series="${esc(series.seriesId)}"`
+      : isPosts
+        ? `data-posts="${esc(entry.key)}"`
+        : `data-pages="${esc(post.uid)}"`;
+    return `
+      <article class="card collection" ${attr} title="${esc(title)}">
+        <div class="card-img">
+          <span class="collection-count">共 ${count} 张</span>
+          <span class="badge ${SRC[post.source]?.cls || ''}">${SRC[post.source]?.label || post.source}</span>
+          <span class="rating-dot ${esc(post.rating || 'g')}"></span>
+          <span class="ph">◻</span>
+          ${cover ? `<img loading="lazy" src="${imgUrl(cover, post.source)}" alt="" />` : ''}
+        </div>
+        <div class="card-body">
+          ${cTitle ? `<div class="card-title" title="${esc(cTitle)}">${esc(cTitle)}</div>` : ''}
+          ${cLine ? `<div class="card-cls" title="${esc(cLine)}">${esc(cLine)}</div>` : ''}
+          ${cHitChips ? `<div class="card-tags hit">${cHitChips}</div>` : ''}
+          <div class="card-meta"><span>合集 ${count} 张</span>${author ? `<span class="dot"></span><span>${esc(author)}</span>` : ''}</div>
+        </div>
+      </article>`;
+  }
+
+  async function ensureSeriesInfo() {
+    const want = state.posts.filter((p) => p.source === 'pixiv' && !state.seriesTried.has(p.id)).map((p) => p.id);
+    if (!want.length) return;
+    want.forEach((id) => state.seriesTried.add(id));
+    let changed = false;
+    for (let i = 0; i < want.length; i += 30) {
+      const chunk = want.slice(i, i + 30);
+      try {
+        const data = await api('/api/series?ids=' + chunk.join(','));
+        for (const [id, info] of Object.entries(data.items || {})) {
+          state.series[id] = info;
+          changed = true;
+        }
+      } catch {
+        break;
+      }
+    }
+    if (changed && state.view === 'search') renderCards($('#grid'), state.posts);
+  }
+
+  function openCollection(seriesId) {
+    const members = state.posts.filter((p) => p.source === 'pixiv' && state.series[p.id]?.seriesId === seriesId);
+    if (!members.length) return;
+    members.sort((a, b) => (state.series[a.id]?.order ?? 1e9) - (state.series[b.id]?.order ?? 1e9));
+    const info = state.series[members[0].id] || {};
+    const total = info.total ?? members.length;
+    $('#colTitle').textContent = info.title || '合集';
+    $('#colSub').textContent = `共 ${total} 张 · ${info.author || ''} · 本页已加载 ${members.length} 张`;
+    const link = $('#colLink');
+    if (info.url) {
+      link.href = info.url;
+      link.textContent = '打开系列页';
+      link.style.display = '';
+    } else {
+      link.style.display = 'none';
+    }
+    $('#colGrid').innerHTML = members
+      .map(
+        (p, i) => `<div class="col-item" data-source="${esc(p.source)}" data-id="${esc(p.id)}">
+          <span class="order">${i + 1}</span>
+          <img src="${imgUrl(p.thumb || p.preview, p.source)}" alt="" loading="lazy" decoding="async" onerror="wxImgFail(this)" />
+          <span>${esc(p.title || '#' + p.id)}</span>
+        </div>`
+      )
+      .join('');
+    $$('#colGrid .col-item').forEach((el) =>
+      el.addEventListener('click', () => {
+        $('#colMask').hidden = true;
+        openDetail(el.dataset.source, el.dataset.id, { list: members });
+      })
+    );
+    $('#colMask').hidden = false;
+  }
+
+  function openPosts(key) {
+    const members = state.postGroups?.get(key) || [];
+    if (!members.length) return;
+    const first = members[0];
+    const title =
+      first.title || (first.tags || []).slice(0, 2).map((t) => t.cn || t.name).join(' · ') || `合集 ${members.length} 张`;
+    $('#colTitle').textContent = title;
+    $('#colSub').textContent = `共 ${members.length} 张 · ${first.artist?.name || ''}`;
+    const link = $('#colLink');
+    if (key) {
+      link.href = key;
+      link.textContent = '打开原始页';
+      link.style.display = '';
+    } else {
+      link.style.display = 'none';
+    }
+    $('#colGrid').innerHTML = members
+      .map(
+        (p, i) => `<div class="col-item" data-source="${esc(p.source)}" data-id="${esc(p.id)}">
+          <span class="order">${i + 1}</span>
+          <img src="${imgUrl(p.thumb || p.preview, p.source)}" alt="" loading="lazy" />
+          <span>#${esc(p.id)}</span>
+        </div>`
+      )
+      .join('');
+    $$('#colGrid .col-item').forEach((el, idx) =>
+      el.addEventListener('click', () => {
+        $('#colMask').hidden = true;
+        openDetail(el.dataset.source, el.dataset.id, { list: members, startIdx: idx });
+      })
+    );
+    $('#colMask').hidden = false;
+  }
+
+  async function openPages(uid) {
+    const p = state.posts.find((x) => x.uid === uid);
+    if (!p) return;
+    $('#colTitle').textContent = p.title || `#${p.id}`;
+    $('#colSub').textContent = `共 ${p.extra?.pageCount || 1} 张 · ${p.artist?.name || ''}`;
+    const link = $('#colLink');
+    link.href = p.pageUrl || '#';
+    link.textContent = '打开作品页';
+    link.style.display = '';
+    $('#colGrid').innerHTML = '<div class="loading-line"><span class="spinner"></span>正在取这一组的全部图片…</div>';
+    $('#colMask').hidden = false;
+    try {
+      const d = await api(`/api/detail?source=${encodeURIComponent(p.source)}&id=${encodeURIComponent(p.id)}`);
+      const pages = (d.post.pages?.length ? d.post.pages : [d.post.preview || d.post.full]).filter(Boolean);
+      $('#colSub').textContent = `共 ${pages.length} 张 · ${p.artist?.name || ''}`;
+      $('#colGrid').innerHTML = pages
+        .map(
+          (u, i) => `<div class="col-item" data-i="${i}">
+            <span class="order">${i + 1}</span>
+            <img src="${imgUrl(u, p.source)}" loading="lazy" alt="" />
+          </div>`
+        )
+        .join('');
+      $$('#colGrid .col-item').forEach((el, idx) =>
+        el.addEventListener('click', () => {
+          $('#colMask').hidden = true;
+          // 点第几张就从第几张开始，翻页箭头继续在整组里走
+          openDetail(p.source, p.id, { startPage: idx });
+        })
+      );
+    } catch (err) {
+      $('#colGrid').innerHTML = `<p class="side-empty">加载失败：${esc(err.message)}</p>`;
+    }
+  }
+
+  function renderCards(container, posts, opts = {}) {
+    const group = opts.group !== false;
+    const entries = group ? groupEntries(posts) : posts.map((post) => ({ kind: 'post', post }));
+    container.innerHTML = entries
+      .map((e) => (e.kind === 'post' ? cardHTML(e.post) : collectionCardHTML(e)))
+      .join('');
+    $$('img', container).forEach((img) => {
+      const done = () => {
+        img.classList.add('loaded');
+        const ph = img.parentElement.querySelector('.ph');
+        if (ph) ph.remove();
+      };
+      if (img.complete && img.naturalWidth) done();
+      else img.addEventListener('load', done);
+      img.addEventListener('error', () => {
+        const box = img.parentElement;
+        img.remove();
+        const ph = box?.querySelector('.ph');
+        if (ph) {
+          const fb = box.dataset.fb || 'D站图片';
+          ph.outerHTML = `<div class="ph-text"><b>${esc(fb)}</b><span>CF 拦截 · 点开原站</span></div>`;
+        }
+      });
+    });
+  }
+
+  function pushRecent(q) {
+    const t = q.trim();
+    if (!t) return;
+    state.recent = [t, ...state.recent.filter((x) => x !== t)].slice(0, 12);
+    localStorage.setItem('bh_recent', JSON.stringify(state.recent));
+    renderRecent();
+  }
+
+  function removeRecent(tag) {
+    state.recent = state.recent.filter((x) => x !== tag);
+    localStorage.setItem('bh_recent', JSON.stringify(state.recent));
+    renderRecent();
+  }
+
+  function renderRecent() {
+    const box = $('#recentTags');
+    if (!state.recent.length) {
+      box.innerHTML = '<span class="side-empty">搜索过的标签会出现在这里</span>';
+      return;
+    }
+    box.innerHTML = state.recent
+      .map(
+        (t) => `<span class="recent-item"><button class="recent-tag" data-tag="${esc(t)}">${esc(t)}</button><button class="recent-del" data-del="${esc(t)}" title="从最近标签移除">🗑</button></span>`
+      )
+      .join('');
+    $$('.recent-tag', box).forEach((b) =>
+      b.addEventListener('click', () => {
+        searchTag(b.dataset.tag);
+      })
+    );
+    $$('.recent-del', box).forEach((b) =>
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        removeRecent(b.dataset.del);
+      })
+    );
+  }
+
+  function searchTag(tag) {
+    state.q = tag;
+    state.author = null;
+    $('#searchInput').value = tag;
+    $('#clearBtn').hidden = false;
+    switchView('search');
+    doSearch();
+  }
+
+  /**
+   * 作者模式：点卡片上的作者名，或搜索框里输入 @名字
+   * name = 作者名；id = 源站作者 ID（P站 用 userId 最准）
+   */
+  function openAuthor(name, id) {
+    const n = String(name || '').trim();
+    if (!n) return;
+    state.authorPrevQ = state.q || '';
+    state.author = { name: n, id: String(id || '') };
+    state.q = '';
+    state.page = 0;
+    state.relaxAny = false;
+    $('#searchInput').value = '@' + n;
+    $('#clearBtn').hidden = false;
+    switchView('search');
+    renderFilterBar();
+    toast(`只看作者：${n}`, 2500);
+    doSearch();
+  }
+
+  /* ------------------------------------------------------------ 图片详情 */
+
+  function groupTags(tags) {
+    const groups = new Map();
+    for (const t of tags || []) {
+      const cat = CAT[t.cat] ? t.cat : 0;
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat).push(t);
+    }
+    return groups;
+  }
+
+  function detailMetaHTML(p) {
+    const chips = [];
+    chips.push(`<span class="meta-chip">${esc(SRC[p.source]?.label || p.source)}</span>`);
+    if (authorNameOf(p)) {
+      const name = authorNameOf(p);
+      chips.push(
+        `<button type="button" class="meta-chip meta-author" data-author="${esc(name)}" data-author-id="${esc(authorIdOf(p))}" title="点一下只看这个作者的作品">${esc(name)}</button>`
+      );
+    }
+    if (p.createdAt) chips.push(`<span class="meta-chip">${esc(fmtDate(p.createdAt))}</span>`);
+    if (p.width && p.height) chips.push(`<span class="meta-chip">${p.width}×${p.height}</span>`);
+    if (p.pageCount || p.extra?.pageCount) chips.push(`<span class="meta-chip">${p.extra?.pageCount || p.pageCount} 页</span>`);
+    if (p.favorites != null) chips.push(`<span class="meta-chip">♥ ${Number(p.favorites).toLocaleString()}</span>`);
+    if (p.score != null) chips.push(`<span class="meta-chip">分数 ${p.score}</span>`);
+    const r = p.rating || 'g';
+    chips.push(`<span class="meta-chip ${r === 'e' ? 'warn' : ''}">${esc(RATING_TEXT[r] || r)}</span>`);
+    if (p.extra?.isAI || p.extra?.ai) chips.push(`<span class="meta-chip warn">AI 生成</span>`);
+    return chips.join('');
+  }
+
+  function renderDetail(p) {
+    state.current = p;
+    $('#detailTitle').textContent = p.title || `#${p.id}`;
+    const sub = [SRC[p.source]?.label || p.source];
+    if (p.artist?.name) sub.push(p.artist.name);
+    $('#detailSub').textContent = sub.join(' · ');
+
+    const pages = (p.pages && p.pages.length ? p.pages : [p.preview || p.full || p.thumb]).filter(Boolean);
+    state.pages = pages;
+    state.pageIdx = Math.min(state.pageIdx, pages.length - 1);
+    if (state.pageIdx < 0) state.pageIdx = 0;
+    $('#viewerImg').src = imgUrl(pages[state.pageIdx], p.source);
+    $('#viewerImg').onerror = () => toast('这张图被 Cloudflare 拦截，可点「打开原站」查看');
+    setViewerCount();
+    const canNavigate = pages.length > 1 || (state.viewerList || []).length > 1;
+    $('#prevImg').style.visibility = canNavigate ? 'visible' : 'hidden';
+    $('#nextImg').style.visibility = canNavigate ? 'visible' : 'hidden';
+    document.body.classList.toggle('can-step', canNavigate);
+
+    const aiPost = postIsAI(p);
+    const spellBtn = $('#spellBtn');
+    if (spellBtn) {
+      spellBtn.hidden = !aiPost;
+      spellBtn.dataset.uid = p.uid || '';
+    }
+    $('#origLink').href = p.pageUrl || '#';
+    $('#openSource').href = p.pageUrl || '#';
+    // 作者主页按钮（放在「打开原站」和「法术解析」之间）
+    const authorHomeEl = $('#authorHome');
+    if (authorHomeEl) {
+      const home = authorHomeOf(p);
+      authorHomeEl.hidden = !home;
+      authorHomeEl.href = home || '#';
+      authorHomeEl.title = home ? `作者主页：${authorNameOf(p)}` : '';
+    }
+    $('#detailMeta').innerHTML = detailMetaHTML(p);
+
+    const groups = groupTags(p.tags);
+    const order = CAT_ORDER.filter((c) => groups.has(c));
+    $('#tagGroups').innerHTML = order
+      .map((cat) => {
+        const list = groups.get(cat);
+        return `<div class="tag-group">
+          <h4>${tagLabel(cat)} · ${list.length}</h4>
+          <div class="list">${list.map((t) => tagChip(t)).join('')}</div>
+        </div>`;
+      })
+      .join('') || '<p class="side-empty">没有标签</p>';
+
+    const fav = state.favorites.some((f) => f.uid === `${p.source}:${p.id}`);
+    $('#favBtn').classList.toggle('on', fav);
+    $('#favBtn').textContent = fav ? '★' : '☆';
+
+    $$('#tagGroups .tag').forEach((el) =>
+      el.addEventListener('click', () => {
+        closeModal();
+        searchTag(el.dataset.tag);
+      })
+    );
+  }
+
+  async function openDetail(source, id, opts = {}) {
+    const cached = state.posts.find((p) => p.source === source && p.id === String(id));
+    // 从「合辑 / 同组」列表点进来时，把整组带进查看器，左右箭头可以在组内切换
+    if (opts.list && opts.list.length) {
+      state.viewerList = opts.list;
+      state.viewerIdx = Math.max(
+        0,
+        typeof opts.startIdx === 'number'
+          ? opts.startIdx
+          : opts.list.findIndex((x) => x.source === source && String(x.id) === String(id))
+      );
+    } else {
+      state.viewerList = [];
+      state.viewerIdx = 0;
+    }
+    state.pageIdx = typeof opts.startPage === 'number' ? opts.startPage : 0;
+    $('#modalMask').hidden = false;
+    if (cached) renderDetail(cached);
+    else {
+      $('#detailTitle').textContent = '加载中…';
+      $('#detailSub').textContent = '';
+      $('#detailMeta').innerHTML = '';
+      $('#tagGroups').innerHTML = '';
+      $('#viewerImg').removeAttribute('src');
+    }
+    try {
+      const data = await api(`/api/detail?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`);
+      const merged = { ...(cached || {}), ...data.post, tags: data.post.tags?.length ? data.post.tags : cached?.tags || [] };
+      renderDetail(merged);
+    } catch (err) {
+      toast('详情加载失败：' + err.message + (err.hint ? '（' + err.hint + '）' : ''));
+    }
+  }
+
+  function closeModal() {
+    $('#modalMask').hidden = true;
+  }
+
+  /** 查看器页码：多页时顺带提示可以按方向键翻 */
+  /* ---------------------------------------------------- 自定常用标签：词库选择器 */
+
+  let pickTimer = 0;
+  let pickTab = 'index'; // index = 标签词库 / pixiv = P站词库
+
+  function openTagPicker(tab = 'index') {
+    const mask = $('#tagPickMask');
+    const input = $('#tagPickInput');
+    if (!mask || !input) return;
+    mask.hidden = false;
+    input.value = '';
+    input.focus();
+    pickTab = tab === 'pixiv' ? 'pixiv' : 'index';
+    $$('.pk-tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === pickTab));
+    input.placeholder =
+      pickTab === 'pixiv' ? '搜 P站 标签，例如：初音ミク / 女の子' : '搜中文或英文名，例如：猫耳 / cat_ears';
+    if (pickTab === 'pixiv') pickSearchPixiv('');
+    else pickSearch('');
+  }
+
+  /** P站词库：关键词 → P站相关标签；没关键词 → 日榜热门标签 */
+  async function pickSearchPixiv(q) {
+    const list = $('#tagPickList');
+    if (!list) return;
+    list.innerHTML = '<div class="loading-line"><span class="spinner"></span>正在查 P站标签…</div>';
+    try {
+      const d = await api('/api/pixiv-tags' + (q ? '?q=' + encodeURIComponent(q) : ''));
+      const saved = new Set((d.saved || []).map((x) => x.tag || x));
+      const items = d.items || [];
+      if (d.error) {
+        list.innerHTML = `<p class="side-empty">P站标签暂时取不到：${esc(d.error.slice(0, 60))}</p>`;
+        return;
+      }
+      if (!items.length) {
+        list.innerHTML = '<p class="side-empty">没有匹配的 P站标签</p>';
+        return;
+      }
+      list.innerHTML = items
+        .map(
+          (t) => `<button class="tp-item${saved.has(t.tag) ? ' owned' : ''}" data-ptag="${esc(t.tag)}" data-pcn="${esc(t.cn || '')}" ${saved.has(t.tag) ? 'disabled' : ''}>
+            <b>${esc(t.tag)}</b>
+            ${t.cn ? `<code>${esc(t.cn)}</code>` : ''}
+            <i>${t.count ? t.count + ' 次' : ''}</i>
+            ${saved.has(t.tag) ? '<em>已添加</em>' : '<em class="plus">＋</em>'}
+          </button>`
+        )
+        .join('');
+      list.querySelectorAll('.tp-item:not(.owned)').forEach((btn) =>
+        btn.addEventListener('click', () => addPixivTag(btn.dataset.ptag, btn.dataset.pcn))
+      );
+    } catch (err) {
+      list.innerHTML = `<p class="side-empty">查询失败：${esc(err.message)}</p>`;
+    }
+  }
+
+  async function addPixivTag(tag, cn) {
+    try {
+      const d = await api('/api/pixiv-tags', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'add', tag, cn }),
+      });
+      state.pixivTags = d.saved || [];
+    } catch (err) {
+      toast(err.message || '收藏失败');
+      return;
+    }
+    const hint = $('#tagPickHint');
+    if (hint) hint.textContent = `已添加 P站标签 ${tag}，可以继续挑`;
+    renderHomeCats(true);
+    pickSearchPixiv($('#tagPickInput')?.value.trim() || '');
+  }
+
+  async function removePixivTag(tag) {
+    try {
+      const d = await api('/api/pixiv-tags', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'remove', tag }),
+      });
+      state.pixivTags = d.saved || [];
+    } catch (err) {
+      toast(err.message || '移除失败');
+      return;
+    }
+    state.tagSel.pixiv = (state.tagSel.pixiv || []).filter((x) => x !== tag);
+    if (!state.tagSel.pixiv.length) delete state.tagSel.pixiv;
+    renderHomeCats(true);
+    renderFilterBar();
+    queueSearch();
+  }
+
+  function pickSearch(q) {
+    const list = $('#tagPickList');
+    if (!list) return;
+    list.innerHTML = '<div class="loading-line"><span class="spinner"></span>正在查词库…</div>';
+    const run = async () => {
+      try {
+        const d = await api('/api/tags/search?q=' + encodeURIComponent(q) + '&limit=40');
+        const owned = new Set((state.customTags || []).map((t) => t.en).filter(Boolean));
+        const items = d.items || [];
+        if (!items.length) {
+          list.innerHTML = '<p class="side-empty">没有匹配的标签</p>';
+          return;
+        }
+        list.innerHTML = items
+          .map((t) => {
+            const has = owned.has(t.name);
+            return `<button class="tp-item${has ? ' owned' : ''}" data-name="${esc(t.name)}" data-cn="${esc(t.cn || '')}" ${has ? 'disabled' : ''}>
+              <b>${esc(t.cn || t.name)}</b>
+              <code>${esc(t.name)}</code>
+              <i>${fmtCount(t.count)}</i>
+              ${has ? '<em>已添加</em>' : '<em class="plus">＋</em>'}
+            </button>`;
+          })
+          .join('');
+        list.querySelectorAll('.tp-item:not(.owned)').forEach((btn) =>
+          btn.addEventListener('click', () => addFromPicker(btn.dataset.name))
+        );
+      } catch (err) {
+        list.innerHTML = `<p class="side-empty">查询失败：${esc(err.message)}</p>`;
+      }
+    };
+    clearTimeout(pickTimer);
+    pickTimer = setTimeout(run, q ? 180 : 0);
+  }
+
+  async function addFromPicker(name) {
+    await changeCustomTag(name, 'add');
+    const hint = $('#tagPickHint');
+    if (hint) hint.textContent = `已添加 ${name}，可以继续挑`;
+    pickSearch($('#tagPickInput')?.value.trim() || '');
+  }
+
+  function setViewerCount() {
+    const el = $('#viewerCount');
+    if (!el) return;
+    const listLen = (state.viewerList || []).length;
+    const pageLen = state.pages.length;
+    if (listLen > 1) {
+      el.textContent = `${state.viewerIdx + 1} / ${listLen}${pageLen > 1 ? ' · 第 ' + (state.pageIdx + 1) + '/' + pageLen + ' 页' : ''} · ← → 切换`;
+      el.title = '左边点箭头或按 ← → 换这一组里的图';
+      return;
+    }
+    el.textContent = pageLen > 1 ? `${state.pageIdx + 1} / ${pageLen} · ← → 翻页` : `${state.pageIdx + 1} / ${pageLen}`;
+    el.title = pageLen > 1 ? '点箭头，或按键盘 ← → 翻这一组的图' : '';
+  }
+
+  function stepPage(delta) {
+    const list = state.viewerList || [];
+    // 当前这张本身就是多页 → 先翻它的页
+    if (state.pages.length > 1) {
+      const next = state.pageIdx + delta;
+      if (next >= 0 && next < state.pages.length) {
+        state.pageIdx = next;
+        $('#viewerImg').src = imgUrl(state.pages[state.pageIdx], state.current?.source);
+        setViewerCount();
+        return;
+      }
+    }
+    // 否则在「这一组」里前后切换
+    if (list.length > 1) {
+      state.viewerIdx = (state.viewerIdx + delta + list.length) % list.length;
+      const item = list[state.viewerIdx];
+      openDetail(item.source, item.id, { list, keepList: true });
+      return;
+    }
+    if (!state.pages.length) return;
+    state.pageIdx = (state.pageIdx + delta + state.pages.length) % state.pages.length;
+    $('#viewerImg').src = imgUrl(state.pages[state.pageIdx], state.current?.source);
+    setViewerCount();
+  }
+
+  /* ------------------------------------------------------------ 提示词工作台 */
+
+  function wbOpen() {
+    $('#workbench').hidden = false;
+    wbRender();
+  }
+  function wbRender() {
+    const wb = state.wb;
+    const list = wb.tab === 'positive' ? wb.pos : wb.neg;
+    $('#wbText').value = wb.nai ? list.join(', ') : list.join(', ').replace(/_/g, ' ');
+    $('#wbChips').innerHTML = list.map((t) => `<span class="tag general" data-wbtag="${esc(t)}"><b>${esc(t)}</b></span>`).join('');
+    $('#wbFoot').textContent = `${list.length} 个标签 · ${$('#wbText').value.length} 字符`;
+    $$('.wb-chips .tag').forEach((el) =>
+      el.addEventListener('click', () => {
+        const t = el.dataset.wbtag;
+        if (wb.tab === 'positive') wb.pos = wb.pos.filter((x) => x !== t);
+        else wb.neg = wb.neg.filter((x) => x !== t);
+        wbRender();
+      })
+    );
+  }
+  function wbAdd(tags) {
+    for (const t of tags) {
+      if (!t) continue;
+      if (state.wb.tab === 'positive' ) {
+        if (!state.wb.pos.includes(t)) state.wb.pos.push(t);
+      } else if (!state.wb.neg.includes(t)) state.wb.neg.push(t);
+    }
+    wbRender();
+  }
+
+  /* ------------------------------------------------------------ 标签词库 */
+
+  const lib = { group: 'all', cat: 'all', q: '', sort: 'count', page: 1, total: 0, groups: null, seq: 0 };
+
+  async function loadTagView() {
+    if (!lib.groups) {
+      try {
+        lib.groups = await api('/api/tags/groups');
+      } catch (err) {
+        lib.groups = { total: 0, groups: [], cats: [] };
+        $('#libChips').innerHTML = `<p class="side-empty">词库加载失败：${esc(err.message)}</p>`;
+        return;
+      }
+      renderLibSide();
+    }
+    fetchLib(true);
+  }
+
+  function renderLibSide() {
+    const gs = lib.groups.groups || [];
+    // 「标签类型」模块已移除，分类只按目录（group）筛选
+    const total = (lib.groups.total || 0).toLocaleString();
+    $('#libGroups').innerHTML =
+      `<button class="lib-nav ${lib.group === 'all' ? 'on' : ''}" data-group="all">▦ 全部标签 <em>${total}</em></button>` +
+      gs
+        .map(
+          (g) =>
+            `<button class="lib-nav ${lib.group === g.id ? 'on' : ''}" data-group="${g.id}">${g.icon || ''} ${esc(g.label)} <em>${g.count.toLocaleString()}</em></button>`
+        )
+        .join('');
+    $$('#libGroups .lib-nav').forEach((b) =>
+      b.addEventListener('click', () => {
+        lib.group = b.dataset.group;
+        lib.page = 1;
+        renderLibSide();
+        fetchLib(true);
+      })
+    );
+    const label = lib.group === 'all' ? '全部标签' : gs.find((g) => g.id === lib.group)?.label || '标签';
+    $('#libTitle').textContent = label;
+    $('#libFoot').textContent = `词库 ${total} 条 · 数据来自 AItag`;
+  }
+
+  async function fetchLib(reset) {
+    const seq = ++lib.seq;
+    const qs = new URLSearchParams({ group: lib.group, q: lib.q, sort: lib.sort, page: String(lib.page), limit: '140' });
+    if (lib.cat !== 'all') qs.set('cat', String(lib.cat));
+    try {
+      const data = await api('/api/tags/browse?' + qs);
+      if (seq !== lib.seq) return;
+      lib.total = data.total || 0;
+      $('#libCount').textContent = `${lib.total.toLocaleString()} 个标签`;
+      const html = (data.items || [])
+        .map(
+          (t) =>
+            `<button class="lib-chip" data-tag="${esc(t.name)}" title="${esc(t.name)}${t.cn ? ' · ' + esc(t.cn) : ''}"><b>${esc(t.name)}</b>${t.cn ? `<span>${esc(t.cn)}</span>` : ''}<i>${fmtCount(t.count)}</i></button>`
+        )
+        .join('');
+      $('#libChips').innerHTML = reset ? html : $('#libChips').innerHTML + html;
+      $('#libMore').hidden = !data.hasMore;
+      if (!(data.items || []).length) $('#libChips').innerHTML = '<p class="side-empty">没有匹配的标签</p>';
+    } catch (err) {
+      $('#libChips').innerHTML = `<p class="side-empty">词库加载失败：${esc(err.message)}</p>`;
+    }
+  }
+
+  /* ------------------------------------------------------------ 图片反推 */
+
+  const INV_GROUP_LABEL = { 4: '角色', 3: '版权 / IP', 0: '通用', 5: '风格 / 元数据' };
+
+  function invSetPreview(src) {
+    const wrap = $('#invPreviewWrap');
+    const img = $('#dzPreview');
+    if (src) {
+      img.src = src;
+      if (wrap) wrap.hidden = false;
+      img.hidden = false;
+      $('#dzClear').hidden = false;
+    } else {
+      img.removeAttribute('src');
+      img.hidden = true;
+      if (wrap) wrap.hidden = true;
+      $('#dzClear').hidden = true;
+    }
+  }
+
+  function invLoading(on, text) {
+    const box = $('#invertResult');
+    if (on) {
+      box.hidden = false;
+      $('#invGroups').innerHTML = `<div class="loading-line"><span class="spinner"></span><span id="invStatus">${esc(text || '正在提交到反推空间…')}</span></div>`;
+      $('.result-head').style.display = 'none';
+    } else {
+      $('.result-head').style.display = '';
+    }
+  }
+
+  function renderInvertResult(data) {
+    state.invert.result = data;
+    $('#invertResult').hidden = false;
+    $('.result-head').style.display = '';
+    const secs = (data.elapsed / 1000).toFixed(1);
+    $('#invertMeta').textContent = `${data.tags.length} 个标签 · ${secs}s${data.cached ? ' · 缓存' : ''} · ${data.model}`;
+
+    const groups = new Map();
+    for (const t of data.tags) {
+      const cat = INV_GROUP_LABEL[t.cat] !== undefined ? t.cat : 0;
+      if (!groups.has(cat)) groups.set(cat, []);
+      groups.get(cat).push(t);
+    }
+    const order = Object.keys(INV_GROUP_LABEL).map(Number).filter((c) => groups.has(c));
+    $('#invGroups').innerHTML = order
+      .map((cat) => {
+        const list = groups.get(cat);
+        return `<div class="tag-group">
+          <h4>${INV_GROUP_LABEL[cat]} · ${list.length}</h4>
+          <div class="list">${list
+            .map(
+              (t) => `<span class="tag ${tagClass(t.cat)}" data-tag="${esc(t.name)}" title="置信度 ${t.score != null ? t.score.toFixed(3) : '-'}">
+                <b>${esc(t.name)}</b>${t.cn ? `<i>${esc(t.cn)}</i>` : ''}${t.score != null ? `<em class="score">${t.score.toFixed(2)}</em>` : ''}
+              </span>`
+            )
+            .join('')}</div>
+        </div>`;
+      })
+      .join('');
+    $$('#invGroups .tag').forEach((el) =>
+      el.addEventListener('click', () => {
+        searchTag(el.dataset.tag);
+      })
+    );
+  }
+
+  async function runInvert() {
+    if (state.invert.running) return;
+    const file = state.invert.file;
+    const url = $('#invertUrl').value.trim();
+    if (!file && !url) return toast('先选择图片或填一个图片链接');
+
+    state.invert.running = true;
+    const btn = $('#invertBtn');
+    btn.disabled = true;
+    invLoading(true, '正在提交到反推空间…');
+    const t0 = Date.now();
+    state.invert.timer = setInterval(() => {
+      const s = ((Date.now() - t0) / 1000).toFixed(0);
+      const el = $('#invStatus');
+      if (el) el.textContent = `推理中… 已等待 ${s}s（CPU 约 20~60 秒）`;
+    }, 1000);
+
+    try {
+      let res;
+      if (file) {
+        const fd = new FormData();
+        fd.append('image', file, file.name || 'upload.png');
+        fd.append('gTh', $('#gTh').value);
+        fd.append('cTh', $('#cTh').value);
+        res = await fetch('/api/invert', { method: 'POST', body: fd });
+      } else {
+        res = await fetch('/api/invert', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, gTh: Number($('#gTh').value), cTh: Number($('#cTh').value) }),
+        });
+      }
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      renderInvertResult(data);
+      toast(`识别完成：${data.tags.length} 个标签`);
+    } catch (err) {
+      $('#invertResult').hidden = false;
+      $('.result-head').style.display = '';
+      $('#invGroups').innerHTML = `<p class="side-empty">反推失败：${esc(err.message)}</p>`;
+      toast('反推失败：' + err.message, 4000);
+    } finally {
+      clearInterval(state.invert.timer);
+      state.invert.running = false;
+      btn.disabled = false;
+    }
+  }
+
+  /**
+   * 角色控制只认元数据里真正的多角色字段（NovelAI V4 的 char_captions），
+   * 不再从提示词里猜「名字 (作品)」——那样会把 jian \(weapon\) 之类当成角色。
+   */
+  function spellCharacters(d) {
+    const list = Array.isArray(d.characters) ? d.characters : [];
+    return list
+      .map((c, i) => ({
+        no: i + 1,
+        caption: String(c?.caption || '').trim(),
+        negative: String(c?.negative || '').trim(),
+        centers: (Array.isArray(c?.centers) ? c.centers : []).filter((p) => Number.isFinite(p?.x)),
+      }))
+      .filter((c) => c.caption || c.negative || c.centers.length);
+  }
+
+  /** 这张图在原站是否被标成 AI 生成 */
+  function postIsAI(p) {
+    if (!p) return false;
+    if (p.extra?.isAI || p.extra?.ai || p.extra?.aiType) return true;
+    const words = ['ai_generated', 'ai-generated', 'ai_assisted', 'ai_assisted_generated', 'novelai', 'stable_diffusion', 'sd_webui'];
+    return (p.tags || []).some((t) => {
+      const n = String(t.name || '').toLowerCase();
+      if (words.includes(n)) return true;
+      const cn = String(t.cn || '');
+      return cn.includes('AI 生成') || cn.includes('AI生成');
+    });
+  }
+
+  /** 解析失败时的说明：带上这张图里到底有什么块，并给出下一步 */
+  function spellFailHTML(d) {
+    const chunks = d.pngChunks ? d.pngChunks.join(' / ') : '';
+    const onlyImage = d.pngChunks && d.pngChunks.every((c) => ['IHDR', 'IDAT', 'IEND', 'pHYs', 'iCCP', 'sRGB', 'gAMA', 'cHRM'].includes(c));
+    const why = onlyImage
+      ? '这个文件里只有图像数据（' + chunks + '），根本没有存生成参数。'
+      : chunks
+        ? '这个文件里的文本块是：' + chunks + '，没有可用的生成参数。'
+        : '';
+    const fp = d.sha256
+      ? '文件指纹 ' + d.sha256.slice(0, 16) + '… · ' + Math.round((d.bytes || 0) / 1024) + ' KB'
+      : '';
+    return `
+      <div class="spell-fail">
+        <b>✗ ${esc(d.error || 'pnginfo 已损毁，无法解析')}</b>
+        ${why ? `<p class="spell-why">${esc(why)}</p>` : ''}
+        ${fp ? `<p class="spell-why">${esc(fp)}</p>` : ''}
+        <p class="spell-why">
+          P站 对未登录的图片请求会给一份洗过元数据的副本，所以从这边直接拉原图常常读不到。
+          如果仍然读不到，把原图直接拖进「魔法解析」，效果一样（参数藏在像素里，不依赖 Cookie）。
+        </p>
+        <div class="spell-fail-actions">
+          <button class="btn primary" id="spellGoUpload">去「魔法解析」上传这张图</button>
+          <a class="spell-link" href="https://spell.novelai.dev/" target="_blank" rel="noreferrer">或在 spell.novelai.dev 手动解析</a>
+        </div>
+        <p class="spell-note">（下载的原图只在内存里读，不会留在硬盘上）</p>
+      </div>`;
+  }
+
+  /** 把解析结果拼成 HTML（详情弹窗和「魔法解析」页共用同一套 UI） */
+  function spellHTML(d) {
+    const params = d.params || {};
+    const strip = [
+      ['步数', params.steps],
+      ['引导比例 (CFG)', params['cfg scale'] ?? params.scale],
+      ['种子 (Seed)', params.seed],
+      ['采样器', params.sampler],
+      ['噪声调度', params.scheduler],
+      ['提示词引导重调', params.rescale],
+      ['尺寸', params.size],
+      ['模型', d.model],
+    ].filter(([, v]) => v !== undefined && v !== '' && v !== null);
+
+    const chars = spellCharacters(d);
+    const tagStr = [d.prompt, d.negative].filter(Boolean).join('\nNegative prompt: ');
+
+    const charHtml = chars.length
+      ? `<div class="char-list">${chars
+          .map((c) => {
+            const pos = c.centers[0];
+            return `<div class="char-card">
+              <div class="char-head">
+                <b>角色 ${c.no}</b>
+                ${pos ? `<span class="char-pos">x: ${pos.x.toFixed(3)} · y: ${pos.y.toFixed(3)}</span>` : ''}
+              </div>
+              <div class="char-field">
+                <i>角色描述</i>
+                <pre>${esc(c.caption || '（无）')}</pre>
+              </div>
+              <div class="char-field">
+                <i>角色避免内容</i>
+                <pre class="neg">${esc(c.negative || '（无）')}</pre>
+              </div>
+            </div>`;
+          })
+          .join('')}</div>`
+      : '<div class="spell-empty">（这份元数据里没有多角色信息）</div>';
+
+    const html = `
+      <div class="spell-head">
+        <b>解析成功</b>
+        <span class="spell-kind">${esc(d.kind || '')}${d.source ? ' · ' + esc(d.source) : ''}</span>
+        <span class="spell-count">${chars.length ? '检测到 ' + chars.length + ' 个角色' : ''}</span>
+        <button class="btn mini spell-copy" data-copy="pos">复制正面 tag</button>
+        <button class="btn mini spell-copy" data-copy="neg">复制负面 tag</button>
+        ${chars
+          .map(
+            (c) =>
+              `<button class="btn mini spell-copy" data-copy="char" data-i="${c.no - 1}">${chars.length > 1 ? '复制角色 ' + c.no + ' 控制 tag' : '复制角色控制 tag'}</button>`
+          )
+          .join('')}
+        <a class="spell-link" href="https://spell.novelai.dev/" target="_blank" rel="noreferrer">在 spell.novelai.dev 打开</a>
+      </div>
+      <div class="spell-cols">
+        <div class="spell-col pos">
+          <i>正面 tag</i>
+          <pre>${esc(d.prompt || '（无）')}</pre>
+        </div>
+        <div class="spell-col mid">
+          <i>角色控制${chars.length ? ' · ' + chars.length + ' 个' : ''}</i>
+          ${charHtml}
+        </div>
+        <div class="spell-col neg">
+          <i>负面 tag</i>
+          <pre>${esc(d.negative || '（无）')}</pre>
+        </div>
+      </div>
+      <div class="spell-strip">
+        ${strip.map(([k, v]) => `<span class="spell-cell"><i>${esc(k)}</i><b>${esc(String(v))}</b></span>`).join('')}
+      </div>`;
+
+    const copies = {
+      pos: d.prompt || '',
+      neg: d.negative || '',
+      chars: chars.map((c) => c.caption || ''),
+    };
+    return { html, tagStr, copies };
+
+  }
+
+  /** 渲染到指定容器，并绑好复制按钮 */
+  function renderSpell(el, d) {
+    if (!el) return;
+    const { html, copies } = spellHTML(d);
+    el.innerHTML = html;
+    el.hidden = false;
+    el.querySelectorAll('.spell-copy').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        let text = '';
+        let label = '';
+        const kind = btn.dataset.copy;
+        if (kind === 'pos') {
+          text = copies.pos;
+          label = '正面 tag';
+        } else if (kind === 'neg') {
+          text = copies.neg;
+          label = '负面 tag';
+        } else if (kind === 'char') {
+          const i = Number(btn.dataset.i || 0);
+          text = copies.chars[i] || '';
+          label = copies.chars.length > 1 ? '角色 ' + (i + 1) + ' 控制 tag' : '角色控制 tag';
+        }
+        if (!text) return toast(label + ' 是空的');
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('已复制' + label);
+        } catch {
+          toast('复制失败，请手动选中');
+        }
+      });
+    });
+  }
+
+  /** 详情页「法术解析」：按作品 id 找原图 */
+  async function runSpell(p) {
+    const panel = $('#spellPanel');
+    const mask = $('#spellMask');
+    const btn = $('#spellBtn');
+    if (!panel || !mask) return;
+    const target = p.full || p.preview || '';
+    panel.innerHTML = '<div class="spell-line"><span class="spinner"></span>正在下载原图并读取 pnginfo…</div>';
+    mask.hidden = false;
+    if (btn) btn.disabled = true;
+    try {
+      const d = await api(
+        '/api/pnginfo?url=' +
+          encodeURIComponent(target) +
+          '&source=' +
+          encodeURIComponent(p.source || '') +
+          '&id=' +
+          encodeURIComponent(p.id || '') +
+          '&date=' +
+          encodeURIComponent(p.createdAt || '') +
+          '&md5=' +
+          encodeURIComponent(p.md5 || '')
+      );
+      if (!d.ok) {
+        panel.innerHTML = spellFailHTML(d);
+        const go = panel.querySelector('#spellGoUpload');
+        if (go) {
+          go.addEventListener('click', () => {
+            $('#spellMask').hidden = true;
+            switchView('spell');
+          });
+        }
+        return;
+      }
+      renderSpell(panel, d);
+    } catch (err) {
+      panel.innerHTML = `<div class="spell-fail">✗ 解析失败：${esc(err.message)}</div>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  /** 上传/链接解析时共用的图片预览：图片自己适配，不裁切 */
+  function spellShowPreview(src) {
+    const wrap = $('#spellPreviewWrap');
+    const img = $('#spellPreview');
+    if (!wrap || !img) return;
+    img.src = src;
+    wrap.hidden = false;
+    img.onload = () => {
+      // 太宽的图按容器宽缩放，太高的按高度上限缩放，其余按原始大小居中
+      const maxW = wrap.clientWidth - 4;
+      const maxH = Math.min(window.innerHeight * 0.58, 620);
+      const r = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+      img.style.width = Math.round(img.naturalWidth * r) + 'px';
+      img.style.height = 'auto';
+    };
+  }
+
+  /** 「魔法解析」页：上传的图片直接 POST 到后端解析（只在内存里过一遍） */
+  async function spellParseFile(file) {
+    const out = $('#spellViewOut');
+    if (!out || !file) return;
+    out.hidden = false;
+    out.innerHTML = '<div class="spell-line"><span class="spinner"></span>正在读取 pnginfo…</div>';
+    spellShowPreview(URL.createObjectURL(file));
+    try {
+      const res = await fetch('/api/pnginfo', {
+        method: 'POST',
+        headers: { 'content-type': file.type || 'application/octet-stream' },
+        body: file,
+      });
+      const d = await res.json();
+      if (!d.ok) {
+        out.innerHTML = spellFailHTML(d);
+        return;
+      }
+      renderSpell(out, d);
+    } catch (err) {
+      out.innerHTML = `<div class="spell-fail">✗ 解析失败：${esc(err.message)}</div>`;
+    }
+  }
+
+  /** 「魔法解析」页：粘贴链接解析 */
+  async function spellParseUrl(url) {
+    const out = $('#spellViewOut');
+    if (!out || !url) return;
+    out.hidden = false;
+    out.innerHTML = '<div class="spell-line"><span class="spinner"></span>正在下载图片并读取 pnginfo…</div>';
+    spellShowPreview(url);
+    try {
+      const d = await api('/api/pnginfo?url=' + encodeURIComponent(url));
+      if (!d.ok) {
+        out.innerHTML = spellFailHTML(d);
+        return;
+      }
+      renderSpell(out, d);
+    } catch (err) {
+      out.innerHTML = `<div class="spell-fail">✗ 解析失败：${esc(err.message)}</div>`;
+    }
+  }
+
+  function spellClear() {
+    const wrap = $('#spellPreviewWrap');
+    const out = $('#spellViewOut');
+    const input = $('#spellFile');
+    if (input) input.value = '';
+    if (wrap) wrap.hidden = true;
+    $('#spellPreview')?.removeAttribute('src');
+    const url = $('#spellUrl');
+    if (url) url.value = '';
+    if (out) {
+      out.hidden = true;
+      out.innerHTML = '';
+    }
+  }
+
+  function bindSpellView() {
+    const dz = $('#spellDrop');
+    const input = $('#spellFile');
+    if (!dz || !input) return;
+
+    // 点拖放区选文件；拖入/粘贴直接替换旧图并解析
+    dz.addEventListener('click', (e) => {
+      if (e.target.closest('#spellDzClear')) return;
+      input.click();
+    });
+    input.addEventListener('change', () => {
+      const f = input.files?.[0];
+      if (f) spellParseFile(f);
+    });
+    ['dragenter', 'dragover'].forEach((ev) =>
+      dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dz.classList.add('drag');
+      })
+    );
+    ['dragleave', 'drop'].forEach((ev) =>
+      dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag');
+      })
+    );
+    dz.addEventListener('drop', (e) => {
+      const f = e.dataTransfer?.files?.[0];
+      if (!f || !f.type.startsWith('image/')) return toast('请拖入图片文件');
+      spellParseFile(f);
+    });
+
+    $('#spellDzClear')?.addEventListener('click', (e) => {
+      e.stopPropagation();
+      spellClear();
+    });
+
+    // 链接：回车或粘贴后自动解析，不用点按钮
+    const url = $('#spellUrl');
+    url?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const v = url.value.trim();
+      if (v) spellParseUrl(v);
+    });
+    url?.addEventListener('paste', () => {
+      setTimeout(() => {
+        const v = url.value.trim();
+        if (/^https?:\/\//i.test(v)) spellParseUrl(v);
+      }, 60);
+    });
+
+    // 截图/复制的图片直接 Ctrl+V
+    document.addEventListener('paste', (e) => {
+      if ($('#view-spell').classList.contains('hidden')) return;
+      const item = [...(e.clipboardData?.items || [])].find((x) => x.type.startsWith('image/'));
+      if (!item) return;
+      const f = item.getAsFile();
+      if (f) spellParseFile(f);
+    });
+  }
+
+  function invertFromPost(p) {
+    state.invert.file = null;
+    const src = p.preview || p.full || '';
+    state.invert.url = src;
+    $('#invertUrl').value = src;
+    invSetPreview(imgUrl(p.preview || p.full, p.source));
+    switchView('invert');
+    // 不自动跑：把图填进去就行，反推由用户点「开始反推」触发
+    toast('已填入这张图，点「开始反推」');
+  }
+
+  function bindInvert() {
+    const dz = $('#dropzone');
+    const input = $('#fileInput');
+    dz.addEventListener('click', (e) => {
+      if (e.target.id === 'dzClear') return;
+      input.click();
+    });
+    input.addEventListener('change', () => {
+      const f = input.files?.[0];
+      if (!f) return;
+      state.invert.file = f;
+      state.invert.url = '';
+      $('#invertUrl').value = '';
+      invSetPreview(URL.createObjectURL(f));
+    });
+    $('#dzClear').addEventListener('click', (e) => {
+      e.stopPropagation();
+      state.invert.file = null;
+      input.value = '';
+      invSetPreview(null);
+    });
+    ['dragenter', 'dragover'].forEach((ev) =>
+      dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dz.classList.add('drag');
+      })
+    );
+    ['dragleave', 'drop'].forEach((ev) =>
+      dz.addEventListener(ev, (e) => {
+        e.preventDefault();
+        dz.classList.remove('drag');
+      })
+    );
+    dz.addEventListener('drop', (e) => {
+      const f = e.dataTransfer?.files?.[0];
+      if (!f || !f.type.startsWith('image/')) return toast('请拖入图片文件');
+      state.invert.file = f;
+      state.invert.url = '';
+      $('#invertUrl').value = '';
+      invSetPreview(URL.createObjectURL(f));
+    });
+    document.addEventListener('paste', (e) => {
+      if (state.view !== 'invert') return;
+      const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith('image/'));
+      if (!item) return;
+      const f = item.getAsFile();
+      if (!f) return;
+      state.invert.file = f;
+      invSetPreview(URL.createObjectURL(f));
+      toast('已粘贴图片');
+    });
+    $('#invertUrl').addEventListener('input', (e) => {
+      state.invert.url = e.target.value.trim();
+      if (state.invert.url) {
+        state.invert.file = null;
+        invSetPreview(e.target.value.trim());
+      }
+    });
+    $('#gTh').addEventListener('input', (e) => ($('#gThVal').textContent = Number(e.target.value).toFixed(2)));
+    $('#cTh').addEventListener('input', (e) => ($('#cThVal').textContent = Number(e.target.value).toFixed(2)));
+    $('#invertBtn').addEventListener('click', runInvert);
+    $('#invSearch').addEventListener('click', () => {
+      const tags = (state.invert.result?.tags || []).filter((t) => t.cat === 0 && (t.score ?? 0) >= 0.5).slice(0, 4);
+      if (!tags.length) return toast('没有可用的通用标签');
+      searchTag(tags.map((t) => t.name).join(' '));
+    });
+    $('#invWorkbench').addEventListener('click', () => {
+      const tags = (state.invert.result?.tags || []).map((t) => t.name);
+      if (!tags.length) return toast('还没有识别结果');
+      state.wb.tab = 'positive';
+      $$('.wb-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.wb === 'positive'));
+      wbAdd(tags);
+      wbOpen();
+      toast(`已发送 ${tags.length} 个标签到工作台`);
+    });
+    $('#invCopy').addEventListener('click', () => {
+      const tags = (state.invert.result?.tags || []).map((t) => t.name);
+      if (!tags.length) return toast('还没有识别结果');
+      copy(tags.join(', '));
+    });
+    $('#spellClose').addEventListener('click', () => {
+      $('#spellMask').hidden = true;
+      $('#spellPanel').innerHTML = '';
+    });
+    $('#spellMask').addEventListener('click', (e) => {
+      if (e.target.id !== 'spellMask') return;
+      $('#spellMask').hidden = true;
+      $('#spellPanel').innerHTML = '';
+    });
+    $('#spellBtn').addEventListener('click', () => {
+      if (state.current) runSpell(state.current);
+    });
+    $('#invertFromPost').addEventListener('click', () => {
+      const p = state.current;
+      if (!p) return;
+      closeModal();
+      invertFromPost(p);
+    });
+  }
+
+  /* ------------------------------------------------------------ 收藏 */
+
+  async function loadFavorites() {
+    try {
+      const data = await api('/api/favorites');
+      state.favorites = data.items || [];
+      $('#favCount').textContent = state.favorites.length;
+    } catch {
+      state.favorites = [];
+    }
+  }
+
+  function renderFavorites() {
+    const grid = $('#favGrid');
+    const items = state.favorites;
+    renderCards(grid, items, { group: false });
+    $('#favEmpty').hidden = items.length > 0;
+    $('#favTotal').textContent = `${items.length} 张`;
+    $('#favCount').textContent = items.length;
+  }
+
+  async function toggleFavorite() {
+    const p = state.current;
+    if (!p) return;
+    const body = {
+      uid: `${p.source}:${p.id}`,
+      source: p.source,
+      id: p.id,
+      title: p.title || '',
+      thumb: p.thumb || p.preview || '',
+      preview: p.preview || '',
+      rating: p.rating || 'g',
+      createdAt: p.createdAt || '',
+      artist: p.artist || {},
+      tags: (p.tags || []).slice(0, 8),
+      pageUrl: p.pageUrl || '',
+    };
+    try {
+      const data = await api('/api/favorites', { method: 'POST', body: JSON.stringify(body) });
+      state.favorites = data.items;
+      $('#favCount').textContent = state.favorites.length;
+      const on = state.favorites.some((f) => f.uid === body.uid);
+      $('#favBtn').classList.toggle('on', on);
+      $('#favBtn').textContent = on ? '★' : '☆';
+      toast(on ? '已加入收藏' : '已取消收藏');
+      if (state.view === 'fav') renderFavorites();
+    } catch (err) {
+      toast('收藏失败：' + err.message);
+    }
+  }
+
+  /* ------------------------------------------------------------ 设置 */
+
+  function setKeyState(id, isSet) {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.classList.toggle('on', !!isSet);
+    el.textContent = isSet ? '已保存' : '未设置';
+    const btn = el.parentElement?.querySelector('.clear-key');
+    if (btn) btn.hidden = !isSet;
+  }
+
+  async function showBuild() {
+    try {
+      const v = await api('/api/version');
+      const el = $('#buildStamp');
+      if (el) el.textContent = '构建 ' + v.build + ' · ' + (v.cwd || '');
+    } catch {
+      /* 旧版服务没有这个接口 */
+    }
+  }
+
+  async function loadSettings() {
+    try {
+      const { config } = await api('/api/settings');
+      $('#cfgProxy').value = config.proxy || '';
+      $('#cfgGelKey').value = '';
+      $('#cfgGelKey').placeholder = config.gelbooru.keySet ? '已保存（留空不修改）' : 'gelbooru.com → API Access Credentials';
+      $('#cfgGelUser').value = config.gelbooru.userId || '';
+      $('#cfgGelHost').value = config.gelbooru.host || '';
+      $('#cfgDanBase').value = config.danbooru.base || '';
+      $('#cfgDanCookie').value = '';
+      $('#cfgDanCookie').placeholder = config.danbooru.cookieSet
+        ? '已保存 Cookie（留空不修改）'
+        : '粘贴整段 Cookie；或 F12 右键请求 → Copy as cURL 后整段粘贴（会自动提取 cookie）';
+      // G站 Cookie（可选）
+      const gelCk = $('#cfgGelCookie');
+      if (gelCk) {
+        gelCk.value = '';
+        gelCk.placeholder = config.gelbooru.cookieSet ? '已保存（留空不修改）' : '一般不用填：用 API Key 就够了';
+      }
+      setKeyState('cfgGelCookieState', config.gelbooru.cookieSet);
+      // D站 API（登录名 + Key）
+      const danLogin = $('#cfgDanLogin');
+      if (danLogin) {
+        danLogin.value = '';
+        danLogin.placeholder = config.danbooru.login
+          ? '已保存：' + config.danbooru.login + '（留空不修改）'
+          : 'D站右上 My Account 里的用户名';
+      }
+      const danKey = $('#cfgDanKey');
+      if (danKey) {
+        danKey.value = '';
+        danKey.placeholder = config.danbooru.apiKeySet
+          ? '已保存（留空不修改）'
+          : 'My Account → Profile → 最下面的 API Key（点 View 查看）';
+      }
+      setKeyState('cfgDanKeyState', config.danbooru.apiKeySet);
+      // P站 Cookie（可选兜底）
+      const pixCk = $('#cfgPixCookie');
+      if (pixCk) {
+        pixCk.value = '';
+        pixCk.placeholder = config.pixiv.cookieSet
+          ? '已保存（留空不修改）'
+          : '一般不用填；只是 R18 图下载不稳时兜底。可直接粘 PHPSESSID=... 那一串';
+      }
+      setKeyState('cfgPixCookieState', config.pixiv.cookieSet);
+      $('#cfgBlacklist').value = (config.blacklist || []).join(', ');
+      $('#cfgHideBlocked').checked = config.filters?.hideBlocked !== false;
+      $('#cfgCacheAutoClear').checked = config.cacheAutoClear === true;
+      state.cacheAutoClear = config.cacheAutoClear === true;
+      setKeyState('cfgGelKeyState', config.gelbooru.keySet);
+      setKeyState('cfgDanCookieState', config.danbooru.cookieSet);
+      refreshCacheInfo();
+      loadProxyStatus();
+    } catch (err) {
+      toast('设置加载失败：' + err.message);
+    }
+  }
+
+  /** 数据源「?」帮助：hover 显示，点击钉住，点任意处（含浮层本身）关闭 */
+  function bindDsHelp() {
+    const btn = document.getElementById('dsHelpBtn');
+    const pop = document.getElementById('dsHelpPop');
+    if (!btn || !pop) return;
+    let pinned = false;
+
+    // 浮层挂到 body 上，避免被侧栏的层叠上下文压住（卡片会盖过来）
+    const ensurePortal = () => {
+      if (pop.parentElement !== document.body) document.body.appendChild(pop);
+    };
+    const show = () => {
+      ensurePortal();
+      const r = btn.getBoundingClientRect();
+      const w = 320;
+      const left = Math.min(Math.max(8, r.left), window.innerWidth - w - 8);
+      pop.style.left = left + 'px';
+      pop.style.top = Math.min(r.bottom + 6, window.innerHeight - 120) + 'px';
+      pop.hidden = false;
+      btn.classList.add('active');
+    };
+    const hide = () => { pop.hidden = true; btn.classList.remove('active'); pinned = false; };
+
+    btn.addEventListener('mouseenter', show);
+    btn.addEventListener('mouseleave', () => { if (!pinned) hide(); });
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (pinned) { hide(); return; }
+      pinned = true;
+      show();
+    });
+    // 点浮层本身 = 关闭（用户明确要求：包括提示本身的占地）
+    pop.addEventListener('click', (e) => { e.stopPropagation(); hide(); });
+    // 点其它任何地方 = 关闭
+    document.addEventListener('click', (e) => {
+      if (!pinned) return;
+      if (e.target.closest('#dsHelpPop') || e.target.closest('#dsHelpBtn')) return;
+      hide();
+    });
+  }
+
+  async function loadProxyStatus(force = false) {
+    const text = document.getElementById('proxyText');
+    if (!text) return null;
+    try {
+      const st = await api('/api/proxy/status' + (force ? '?force=1' : ''));
+      const dot = document.getElementById('proxyDot');
+      const hint = document.getElementById('proxyHint');
+      const mode = st.mode || 'auto';
+      $$('input[name="proxyMode"]').forEach((r) => (r.checked = r.value === mode));
+      document.getElementById('proxyManualWrap').hidden = mode !== 'manual';
+      if (mode === 'manual') document.getElementById('cfgProxy').value = st.configured || '';
+
+      if (st.effective) {
+        dot.className = 'proxy-dot ok';
+        text.textContent = `走代理：${st.effective}（${st.source}）`;
+        hint.textContent = st.system.enabled
+          ? '检测到系统代理，已在用。'
+          : '没开系统代理，但检测到本机代理端口，已在用。';
+      } else if (mode === 'direct') {
+        dot.className = 'proxy-dot';
+        text.textContent = '直连（不走代理）';
+        hint.textContent = '当前是直连模式，访问境外站点可能很慢。';
+      } else {
+        dot.className = 'proxy-dot';
+        text.textContent = '没检测到代理，直连';
+        hint.textContent = '没有代理就按直连抓图，和以前一样。';
+      }
+      return st;
+    } catch (err) {
+      text.textContent = '代理检测失败：' + err.message;
+      return null;
+    }
+  }
+
+  /** 启动时检查一次：想走代理但没有 → 提示用户开代理 */
+  async function bootProxyCheck() {
+    try {
+      const st = await api('/api/proxy/status');
+      if (st.needProxy) {
+        toast('没检测到代理，境外站点可能很慢；请在设置里启动代理后点「重新检测」', 6000);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function refreshCacheInfo() {
+    const el = document.getElementById('cacheInfo');
+    if (!el) return;
+    try {
+      const s = await api('/api/cache/stats');
+      el.textContent = `${(s.files || 0).toLocaleString()} 个文件 · ${fmtBytes(s.bytes || 0)}`;
+    } catch {
+      el.textContent = '缓存信息不可用';
+    }
+  }
+
+  const fmtBytes = (n) => {
+    if (n > 1024 * 1024 * 1024) return (n / 1024 / 1024 / 1024).toFixed(2) + ' GB';
+    if (n > 1024 * 1024) return (n / 1024 / 1024).toFixed(1) + ' MB';
+    if (n > 1024) return (n / 1024).toFixed(0) + ' KB';
+    return n + ' B';
+  };
+
+  async function saveSettings() {
+    try {
+      const patch = {
+        proxy: $('#cfgProxy').value.trim(),
+        proxyMode: (document.querySelector('input[name="proxyMode"]:checked') || {}).value || 'auto',
+        gelbooru: {
+          host: $('#cfgGelHost').value.trim(),
+          userId: $('#cfgGelUser').value.trim(),
+        },
+        danbooru: { base: $('#cfgDanBase').value.trim() || 'https://danbooru.donmai.us' },
+        pixiv: {},
+        blacklist: $('#cfgBlacklist')
+          .value.split(/[,，\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        filters: { hideBlocked: $('#cfgHideBlocked').checked },
+        cacheAutoClear: $('#cfgCacheAutoClear').checked,
+      };
+      const gelKey = $('#cfgGelKey').value.trim();
+      if (gelKey) patch.gelbooru.apiKey = gelKey;
+      const danCookie = $('#cfgDanCookie').value.trim();
+      if (danCookie) patch.danbooru.cookie = danCookie;
+      const danLoginVal = $('#cfgDanLogin')?.value.trim();
+      if (danLoginVal) patch.danbooru.login = danLoginVal;
+      const danKeyVal = $('#cfgDanKey')?.value.trim();
+      if (danKeyVal) patch.danbooru.apiKey = danKeyVal;
+      const gelCkVal = $('#cfgGelCookie')?.value.trim();
+      if (gelCkVal) patch.gelbooru.cookie = gelCkVal;
+      const pixCkVal = $('#cfgPixCookie')?.value.trim();
+      if (pixCkVal) patch.pixiv.cookie = /^PHPSESSID=/.test(pixCkVal) ? pixCkVal : 'PHPSESSID=' + pixCkVal;
+
+      const data = await api('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
+      toast(data.restartRequired ? '已保存，代理变更需重启服务' : '设置已保存');
+      await loadSettings(); // 刷新占位符，让“已保存”状态立即可见
+      refreshStatus();
+    } catch (err) {
+      toast('保存失败：' + err.message);
+    }
+  }
+
+  async function probe() {
+    const el = $('#probeResult');
+    el.className = 'probe-result';
+    el.textContent = '测试中…';
+    try {
+      const data = await api('/api/status');
+      const d = data.sources.danbooru;
+      el.className = 'probe-result ' + (d.ok ? 'ok' : 'bad');
+      el.textContent = (d.ok ? '✓ 可用' : '✗ ' + d.note) + (d.note && d.ok ? '（' + d.note + '）' : '');
+      applyStatus(data);
+    } catch (err) {
+      el.className = 'probe-result bad';
+      el.textContent = '✗ ' + err.message;
+    }
+  }
+
+
+  /* ------------------------------------------------------------ 数据源面板 */
+
+  async function loadSources() {
+    try {
+      const data = await api('/api/datasources');
+      state.dsList = data.items || [];
+    } catch {
+      return;
+    }
+    renderSources();
+  }
+
+  const SEARCH_SOURCES = ['pixiv', 'gelbooru', 'danbooru'];
+
+  function renderSources() {
+    const list = state.dsList || [];
+    const rows = list
+      .map((d) => {
+        const toggleable = SEARCH_SOURCES.includes(d.id);
+        const on = toggleable ? state.sources.has(d.id) : true;
+        const tip = toggleable
+          ? (on ? '已开启，参与搜索' : '已关闭，不参与搜索') + ' · 点开关切换，点名称在你的浏览器里打开网站'
+          : '点击打开 ' + d.url;
+        const sw = toggleable
+          ? `<span class="source-switch ${on ? 'on' : ''}" data-src="${esc(d.id)}" role="switch" aria-checked="${on}" title="${on ? '关闭' : '开启'}"><i></i></span>`
+          : '';
+        const tone = d.tone || (d.ok ? 'ok' : 'bad');
+        const stateTxt = toggleable && !on ? '已停用' : d.status;
+        const dotTip = `${d.name} · ${stateTxt}`;
+        const titleAttr = state.sideCollapsed ? '' : ` title="${esc(tip)}"`;
+        return `<div class="source-row ${on ? '' : 'off'}" data-id="${esc(d.id)}" data-tip="${esc(dotTip)}"${titleAttr}>
+          <span class="source-dot ${tone}"></span>
+          <span class="source-name">${esc(d.name)}</span>
+          <span class="source-note">${esc(stateTxt)}</span>
+          ${sw}
+        </div>`;
+      })
+      .join('');
+    $('#sourceList').innerHTML =
+      rows +
+      `<div class="source-row add" id="addSourceRow" data-tip="添加数据源"${state.sideCollapsed ? '' : ' title="添加自定义数据源"'}><span class="source-plus">＋</span><span class="source-name">添加数据源</span></div>`;
+
+    $$('#sourceList .source-switch').forEach((sw) =>
+      sw.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const id = sw.dataset.src;
+        if (state.sources.has(id)) state.sources.delete(id);
+        else state.sources.add(id);
+        if (!state.sources.size) {
+          state.sources.add(id);
+          toast('至少要留一个搜索源');
+          return;
+        }
+        renderSources();
+        doSearch();
+      })
+    );
+    $$('#sourceList .source-row[data-id]').forEach((r) =>
+      r.addEventListener('click', () => openSourceDialog(r.dataset.id))
+    );
+    $('#addSourceRow').addEventListener('click', () => openSourceDialog('new'));
+  }
+
+  function openSourceDialog(id) {
+    state.srcId = id;
+    const isNew = id === 'new';
+    const d = isNew ? null : (state.dsList || []).find((x) => x.id === id);
+    const isPixiv = d?.id === 'pixiv';
+    $('#srcAddFields').hidden = !isNew;
+    $('#srcCookieWrap').hidden = isNew;
+    $('#srcRemove').hidden = !d?.canRemove;
+    $('#srcCancel').hidden = !isNew;
+    // 词库不用抓；其它都允许自动抓取
+
+    $('#srcCheck').hidden = isNew;
+    $('#srcSave').textContent = isNew ? '创建' : '保存';
+    $('#srcTitle').textContent = isNew ? '添加数据源' : d?.name || '数据源';
+    const pixTip = $('#srcPixivTip');
+    if (pixTip) pixTip.hidden = !(d && d.id === 'pixiv');
+    const pixTokenWrap = $('#srcPixTokenWrap');
+    if (pixTokenWrap) {
+      pixTokenWrap.hidden = !(d && d.id === 'pixiv');
+      const inp = $('#srcPixToken');
+      if (inp) {
+        inp.value = '';
+        inp.placeholder = d && d.appLoggedIn
+          ? '已登录：' + (d.appUser || '') + '（留空表示不修改）'
+          : '粘贴手机 Pixez 导出的 refresh_token';
+      }
+    }
+    const apiTip = $('#srcGelApiTip');
+    if (apiTip) apiTip.hidden = !(d && d.id === 'gelbooru');
+    const gelCookieTip = $('#srcGelCookieTip');
+    if (gelCookieTip) gelCookieTip.hidden = !(d && d.id === 'gelbooru');
+    const danTip = $('#srcDanApiTip');
+    if (danTip) danTip.hidden = !(d && d.id === 'danbooru');
+    const danCookieTip = $('#srcDanCookieTip');
+    if (danCookieTip) danCookieTip.hidden = !(d && d.id === 'danbooru');
+    // G站：单独的 API Key + User ID
+    const gelFields = $('#srcGelFields');
+    if (gelFields) gelFields.hidden = !(d && d.id === 'gelbooru');
+    if (d && d.id === 'gelbooru') {
+      $('#srcGelKey').value = '';
+      $('#srcGelKey').placeholder = d.apiKeySet
+        ? '已保存（留空表示不修改）'
+        : '可整段粘贴 &api_key=xxx&user_id=123，会自动拆开';
+      $('#srcGelUser').value = d.userId || '';
+    }
+    // D站 与自定数据源都支持「登录名 + API Key」
+    const apiFields = $('#srcApiFields');
+    const wantApi = isNew || (d && d.id === 'danbooru') || (d && d.kind !== 'builtin');
+    if (apiFields) apiFields.hidden = !wantApi;
+    if (wantApi) {
+      const cfg = state.settingsCache || {};
+      $('#srcLogin').value = (d && d.login) || '';
+      $('#srcApiKey').value = '';
+      $('#srcApiKey').placeholder = d && d.apiKeySet
+        ? '已保存（留空表示不修改）'
+        : '粘贴 API Key（留空表示不用 Key，改走 Cookie）';
+      $('#srcLogin').placeholder = d && d.id === 'danbooru' ? 'D站用户名（My Account 里的名字）' : '登录名（如果需要）';
+      void cfg;
+    }
+    $('#srcSub').textContent = isNew
+      ? '填好名称和网址，创建后再去网站上登录并抓 Cookie'
+      : isPixiv
+        ? 'P站 搜索走 App API（设置里填 refresh_token）；这里的 Cookie 只用于下载原图的兜底'
+        : '点击标签打开网站，登录后把 Cookie 或 API 凭证填进来保存';
+    const link = $('#srcUrl');
+    if (isNew) {
+      link.textContent = '—';
+      link.removeAttribute('href');
+      $('#srcNameInput').value = '';
+      $('#srcUrlInput').value = '';
+      $('#srcStatus').textContent = '未创建';
+      $('#srcStatus').className = 'src-status';
+      $('#srcHint').textContent = '创建后会在默认浏览器里打开这个网站，登录后把 Cookie 或 API Key 填进来保存。';
+    } else {
+      link.textContent = d.url;
+      link.href = d.url;
+      $('#srcCookie').value = '';
+      $('#srcCookie').placeholder = d.cookieSet
+        ? '已保存（留空表示不修改）'
+        : d.id === 'pixiv'
+          ? '手动粘贴 PHPSESSID 那一串 Value'
+          : '手动粘贴 Cookie';
+      $('#srcStatus').textContent = d.status;
+      $('#srcStatus').className = 'src-status ' + (d.tone || (d.ok ? 'ok' : 'bad'));
+      // Cookie 栏位下面统一显示「直连」状态
+      const directEl = $('#srcDirect');
+      const directTxt = $('#srcDirectText');
+      if (directEl && directTxt) {
+        const ok = d.direct === true;
+        directEl.className = 'src-direct ' + (ok ? 'ok' : 'bad');
+        directTxt.textContent = ok ? '直连：可用' : '直连：不可用（走代理或补 Cookie）';
+      }
+      const note = String(d.note || '').trim();
+      const hintEl = $('#srcHint');
+      // 备注只放额外信息；「直连可用」这类已经由上面状态行表达
+      hintEl.textContent = /直连/.test(note) ? '' : note;
+      hintEl.hidden = !hintEl.textContent;
+    }
+    $('#srcMask').hidden = false;
+  }
+
+  async function srcBusy(btn, label, fn) {
+    const old = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = label;
+    try {
+      await fn();
+    } catch (err) {
+      toast(err.message, 4000);
+      $('#srcHint').textContent = err.hint || err.message;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = old;
+    }
+  }
+
+  // 「打开 API 页面 / 打开 My Account」现在是真正的 <a target="_blank">，不再需要 JS 绑定：
+  // 有些浏览器（QQ 浏览器等）会把 window.open 当弹窗拦掉，点了像没反应。
+
+  async function srcCheck() {
+    await srcBusy($('#srcCheck'), '测试中…', async () => {
+      const r = await api('/api/datasources/check', { method: 'POST', body: JSON.stringify({ id: state.srcId }) });
+      state.dsList = r.list?.items || state.dsList;
+      renderSources();
+      openSourceDialog(state.srcId);
+      $('#srcHint').textContent = `测试结果：${r.check.ok ? '可用' : '不可用'}（${r.check.note}）`;
+    });
+  }
+
+  async function srcSave() {
+    await srcBusy($('#srcSave'), '保存中…', async () => {
+      if (state.srcId === 'new') {
+        const name = $('#srcNameInput').value.trim();
+        const url = $('#srcUrlInput').value.trim();
+        const r = await api('/api/datasources', { method: 'POST', body: JSON.stringify({ name, url }) });
+        state.dsList = r.list?.items || state.dsList;
+        renderSources();
+        $('#srcMask').hidden = true;
+        window.open(r.item.url, '_blank', 'noopener');
+        toast('已创建，去网站登录后再抓 Cookie');
+        return;
+      }
+      const cookie = $('#srcCookie').value.trim();
+      const login = $('#srcLogin')?.value.trim() || '';
+      const apiKey = $('#srcApiKey')?.value.trim() || '';
+      const apiShown = !$('#srcApiFields')?.hidden;
+
+      // P站 refresh_token（弹窗里直接保存）
+      const pixTokenInput = $('#srcPixToken');
+      const pixTokenVal = pixTokenInput && !$('#srcPixTokenWrap')?.hidden ? pixTokenInput.value.trim() : '';
+      if (pixTokenVal) {
+        const r = await api('/api/pixiv-app/token', {
+          method: 'POST',
+          body: JSON.stringify({ refreshToken: pixTokenVal }),
+        }).catch((e) => ({ ok: false, error: e.message }));
+        if (r?.ok === false) {
+          toast('refresh_token 无效：' + (r.error || ''), 6000);
+        } else {
+          toast('已保存 App API 凭据' + (r?.name ? '：' + r.name : ''), 5000);
+        }
+      }
+
+      // G站 的 API Key / User ID
+      const gelKeyInput = $('#srcGelKey');
+      const gelKeyVal = gelKeyInput && !$('#srcGelFields')?.hidden ? gelKeyInput.value.trim() : '';
+      const gelUserVal = gelKeyInput && !$('#srcGelFields')?.hidden ? ($('#srcGelUser')?.value.trim() || '') : '';
+      if (gelKeyVal || gelUserVal) {
+        await api('/api/datasources/api', {
+          method: 'POST',
+          body: JSON.stringify({ id: state.srcId, apiKey: gelKeyVal, userId: gelUserVal }),
+        }).catch(() => {});
+      }
+
+      // 先存 API 凭证（有填才存），再存 Cookie；两者都可以只填一个
+      if (apiShown && (login || apiKey)) {
+        const saved = await api('/api/datasources/api', {
+          method: 'POST',
+          body: JSON.stringify({ id: state.srcId, login, apiKey }),
+        }).catch(() => null);
+        if (saved?.hint) toast(saved.hint, 6000);
+        else if (saved?.loginResolved) toast('已用 API Key 自动识别登录名：' + saved.login, 5000);
+      }
+
+      if (!cookie) {
+        if ((apiShown && (login || apiKey)) || gelKeyVal || gelUserVal || pixTokenVal) {
+          const list = await api('/api/datasources');
+          state.dsList = list.items || state.dsList;
+          renderSources();
+          toast('已保存 API 凭证');
+          $('#srcMask').hidden = true;
+          return;
+        }
+        // 留空 = 不改动已保存的 Cookie（避免误清）
+        toast('Cookie 未修改');
+        $('#srcMask').hidden = true;
+        return;
+      }
+      const r = await api('/api/datasources/cookie', {
+        method: 'POST',
+        body: JSON.stringify({ id: state.srcId, cookie }),
+      });
+      state.dsList = r.list?.items || state.dsList;
+      renderSources();
+      openSourceDialog(state.srcId);
+      $('#srcHint').textContent = r.check ? `已保存并测试：${r.check.ok ? '可用' : '不可用'}` : '已保存';
+      toast('已保存');
+    });
+  }
+
+  async function srcRemove() {
+    await srcBusy($('#srcRemove'), '删除中…', async () => {
+      const r = await api('/api/datasources?id=' + encodeURIComponent(state.srcId), { method: 'DELETE' });
+      state.dsList = r.list?.items || state.dsList;
+      renderSources();
+      $('#srcMask').hidden = true;
+      toast('已删除');
+    });
+  }
+
+  /* ------------------------------------------------------------ 新作品自动刷新 */
+
+  const AUTO_REFRESH_MS = 180000; // 3 分钟
+
+  function syncAutoRefreshUI() {
+    const btn = $('#autoRefreshBtn');
+    if (!btn) return;
+    btn.classList.toggle('on', Boolean(state.autoRefresh));
+    btn.title = state.autoRefresh
+      ? '每 3 分钟自动检查有没有新作品，点一下关掉'
+      : '自动刷新已关闭，点一下开启（每 3 分钟）';
+  }
+
+  function startAutoRefresh() {
+    clearInterval(state.refreshTimer);
+    syncAutoRefreshUI();
+    if (!state.autoRefresh) return;
+    state.refreshTimer = setInterval(checkNewPosts, AUTO_REFRESH_MS);
+  }
+
+  function setAutoRefresh(on, quiet = false) {
+    state.autoRefresh = Boolean(on);
+    localStorage.setItem('wx_autorefresh', state.autoRefresh ? '1' : '0');
+    startAutoRefresh();
+    if (!quiet) toast(state.autoRefresh ? '自动刷新已开启：每 3 分钟检查一次' : '自动刷新已关闭');
+  }
+
+  function showNewPill(count) {
+    const pill = $('#newPill');
+    $('#newPillCount').textContent = String(count);
+    pill.hidden = false;
+  }
+
+  async function manualRefresh() {
+    const btn = $('#refreshBtn');
+    if (!btn || btn.classList.contains('busy')) return;
+    btn.classList.add('busy');
+    btn.disabled = true;
+    try {
+      const data = await api('/api/search?' + searchParams(1));
+      const existing = new Set(state.posts.map((p) => p.uid));
+      const fresh = (data.posts || []).filter((p) => !existing.has(p.uid));
+      if (!fresh.length) {
+        toast(data.posts?.length ? '没有新作品' : '没抓到内容，检查网络或代理');
+        return;
+      }
+      state.posts = fresh.concat(state.posts);
+      renderCards($('#grid'), state.posts);
+      $('#newPill').hidden = true;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      toast(`刷到 ${fresh.length} 张新作品`);
+    } catch (err) {
+      toast('刷新失败：' + err.message);
+    } finally {
+      btn.classList.remove('busy');
+      btn.disabled = false;
+    }
+  }
+
+  async function checkNewPosts() {
+    if (!state.autoRefresh) return;
+    if (state.view !== 'search') return;
+    if (state.refreshing) return;
+    if (document.visibilityState !== 'visible') return;
+    if (!state.posts.length) return; // 还没搜过就等用户先搜
+    const atTop = window.scrollY < 240;
+    state.refreshing = true;
+    try {
+      const data = await api('/api/search?' + searchParams(1));
+      state.lastRefresh = { at: Date.now(), fetched: (data.posts||[]).length, atTop };
+      const existing = new Set(state.posts.map((p) => p.uid));
+      const fresh = (data.posts || []).filter((p) => !existing.has(p.uid));
+      state.lastRefresh.fresh = fresh.length;
+      if (!fresh.length) {
+        $('#newPill').hidden = true;
+        return;
+      }
+      // 新作品挤到最前面
+      state.posts = fresh.concat(state.posts);
+      if (atTop) {
+        renderCards($('#grid'), state.posts);
+        $('#newPill').hidden = true;
+        toast(`新增 ${fresh.length} 张新作品`);
+      } else {
+        state.pendingNew = fresh;
+        showNewPill(fresh.length);
+      }
+    } catch {
+      /* 网络抖动就跳过这一轮 */
+    } finally {
+      state.refreshing = false;
+    }
+  }
+
+  function flushNewPosts() {
+    if (!state.pendingNew.length) return;
+    state.pendingNew = [];
+    $('#newPill').hidden = true;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    renderCards($('#grid'), state.posts);
+  }
+
+  /* ------------------------------------------------------------ 状态 */
+
+  function applyStatus(data) {
+    state.status = data;
+    loadSources();
+    const t = data.tags || {};
+    $('#tagIndexInfo').textContent = t.loaded ? `AItag 词库 ${Number(t.count).toLocaleString()} 条` : t.error ? '词库加载失败' : '词库加载中…';
+    syncSourceSeg();
+  }
+
+  function syncSourceSeg() {
+    // 顶栏分段已移除；源开关在左侧数据源面板，状态点由 renderSources() 维护
+  }
+
+  async function refreshStatus() {
+    try {
+      applyStatus(await api('/api/status'));
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /* ------------------------------------------------------------ 联想 */
+
+  let suggestItems = [];
+  let suggestIdx = -1;
+  const doSuggest = debounce(async () => {
+    const q = $('#searchInput').value.trim();
+    const box = $('#suggest');
+    if (!q) {
+      box.hidden = true;
+      return;
+    }
+    try {
+      const data = await api(`/api/tags/search?q=${encodeURIComponent(q)}&limit=10`);
+      suggestItems = data.items || [];
+      if (!suggestItems.length) {
+        box.hidden = true;
+        return;
+      }
+      suggestIdx = -1;
+      box.innerHTML = suggestItems
+        .map(
+          (t, i) => `<div class="suggest-item" data-i="${i}">
+            <span class="tag ${tagClass(t.cat)}"><b>${esc(t.name)}</b></span>
+            <span>${esc(t.cn || '')}</span>
+            <em>${Number(t.count || 0).toLocaleString()}</em>
+          </div>`
+        )
+        .join('');
+      box.hidden = false;
+      $$('.suggest-item', box).forEach((el) =>
+        el.addEventListener('mousedown', (e) => {
+          e.preventDefault();
+          pickSuggest(Number(el.dataset.i));
+        })
+      );
+    } catch {
+      box.hidden = true;
+    }
+  }, 180);
+
+  function pickSuggest(i) {
+    const t = suggestItems[i];
+    if (!t) return;
+    $('#suggest').hidden = true;
+    searchTag(t.name);
+  }
+
+  /* ------------------------------------------------------------ 事件绑定 */
+
+  function bind() {
+    $$('.nav-item').forEach((b) => b.addEventListener('click', () => switchView(b.dataset.view)));
+
+    const sideToggle = $('#sideToggle');
+    if (sideToggle) sideToggle.addEventListener('click', toggleSidebar);
+
+    $$('#cfgUiFont button').forEach((b) =>
+      b.addEventListener('click', () => setUiScale(Number(b.dataset.scale) || 1))
+    );
+
+    $('#searchInput').addEventListener('input', () => {
+      const v = $('#searchInput').value;
+      $('#clearBtn').hidden = !v;
+      doSuggest();
+      // 作者模式：把 @作者名 删空（或改成别的关键词）就退出，回到原标题/分区
+      if (state.author && !v.trim()) {
+        const back = state.authorPrevQ;
+        state.author = null;
+        state.authorPrevQ = '';
+        state.q = '';
+        renderFilterBar();
+        if (back) {
+          state.q = back;
+          $('#searchInput').value = back;
+          doSearch();
+        } else if (filterTags().length) queueSearch();
+        else backToHome();
+        return;
+      }
+      // 清空搜索栏：没有其他筛选条件就退回首页默认流
+      if (!v.trim() && state.q && !filterTags().length) {
+        state.q = '';
+        backToHome();
+      }
+    });
+    $('#searchInput').addEventListener('keydown', (e) => {
+      const box = $('#suggest');
+      if (!box.hidden && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+        e.preventDefault();
+        const n = suggestItems.length;
+        suggestIdx = (suggestIdx + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+        $$('.suggest-item', box).forEach((el, i) => el.classList.toggle('on', i === suggestIdx));
+        return;
+      }
+      if (e.key === 'Enter') {
+        box.hidden = true;
+        if (suggestIdx >= 0 && suggestItems[suggestIdx]) return pickSuggest(suggestIdx);
+        const typed = $('#searchInput').value.trim();
+        // 「@作者名」= 只看这个作者的作品
+        if (typed.startsWith('@')) { openAuthor(typed.slice(1)); return; }
+        state.author = null;
+        state.q = typed;
+        renderFilterBar();
+        switchView('search');
+        doSearch();
+      }
+      if (e.key === 'Escape') box.hidden = true;
+    });
+    $('#clearBtn').addEventListener('click', () => {
+      const hadFilters = filterTags().length > 0;
+      const hadAuthor = Boolean(state.author);
+      $('#searchInput').value = '';
+      state.q = '';
+      state.author = null;
+      $('#clearBtn').hidden = true;
+      $('#suggest').hidden = true;
+      $('#searchInput').focus();
+      renderFilterBar();
+      // 刚才是作者模式：清空就退回默认流（有标签筛选则按标签重搜）
+      if (hadAuthor) {
+        const back = state.authorPrevQ;
+        state.authorPrevQ = '';
+        if (back) {
+          state.q = back;
+          $('#searchInput').value = back;
+          doSearch();
+        } else if (hadFilters) queueSearch();
+        else backToHome();
+        return;
+      }
+      if (!hadFilters) backToHome();
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest('.search-wrap')) $('#suggest').hidden = true;
+    });
+
+    $('#ratingSel').addEventListener('change', (e) => {
+      state.rating = e.target.value;
+      doSearch();
+    });
+    $('#sortSel').addEventListener('change', (e) => {
+      state.sort = e.target.value;
+      doSearch();
+    });
+    $('#loadMoreBtn').addEventListener('click', () => doSearch({ append: true }));
+    $('#densityBtn').addEventListener('click', () => {
+      state.density = state.density === 'dense' ? 'comfort' : 'dense';
+      applyDensity();
+      ensureRows(5);
+    });
+
+    $('#grid').addEventListener('click', (e) => {
+      // 作者名是 <a target=_blank>：让浏览器自己开主页，别顺手打开详情
+      if (e.target.closest('.author-link')) return;
+      // 卡片上的「同作者」小按钮 → 只看这个作者的作品
+      const sameBtn = e.target.closest('.card-author-btn');
+      if (sameBtn) {
+        e.preventDefault();
+        e.stopPropagation();
+        openAuthor(sameBtn.dataset.author, sameBtn.dataset.authorId);
+        return;
+      }
+      const card = e.target.closest('.card');
+      if (!card) return;
+      if (card.dataset.series) return openCollection(card.dataset.series);
+      // 多页作品直接进大图查看器，在里面用左右箭头/方向键翻这一组的图
+      if (card.dataset.pages) {
+        const p = state.posts.find((x) => x.uid === card.dataset.pages);
+        return openDetail(p?.source, p?.id);
+      }
+      if (card.dataset.posts) return openPosts(card.dataset.posts);
+      openDetail(card.dataset.source, card.dataset.id);
+    });
+    $('#favGrid').addEventListener('click', (e) => {
+      const card = e.target.closest('.card');
+      if (!card) return;
+      openDetail(card.dataset.source, card.dataset.id);
+    });
+
+    $('#modalClose').addEventListener('click', closeModal);
+    // 详情里点作者名 → 关掉详情，进「同作者」结果（作者主页走独立的「作者主页」按钮）
+    $('#detailMeta').addEventListener('click', (e) => {
+      const b = e.target.closest('.meta-author');
+      if (!b) return;
+      e.preventDefault();
+      closeModal();
+      openAuthor(b.dataset.author, b.dataset.authorId);
+    });
+    $('#tagPickClose')?.addEventListener('click', () => ($('#tagPickMask').hidden = true));
+    $('#tagPickMask')?.addEventListener('click', (e) => {
+      if (e.target.id === 'tagPickMask') $('#tagPickMask').hidden = true;
+    });
+    $('#tagPickInput')?.addEventListener('input', (e) => {
+      const v = e.target.value.trim();
+      if (pickTab === 'pixiv') pickSearchPixiv(v);
+      else pickSearch(v);
+    });
+    $$('.pk-tab').forEach((b) =>
+      b.addEventListener('click', () => {
+        pickTab = b.dataset.tab;
+        $$('.pk-tab').forEach((x) => x.classList.toggle('on', x === b));
+        const input = $('#tagPickInput');
+        if (input) {
+          input.placeholder =
+            pickTab === 'pixiv'
+              ? '搜 P站标签，中文日文都行，例如：初音ミク / 女の子'
+              : '搜中文或英文名，例如：猫耳 / cat_ears';
+        }
+        const v = input?.value.trim() || '';
+        if (pickTab === 'pixiv') pickSearchPixiv(v);
+        else pickSearch(v);
+      })
+    );
+    $('#modalMask').addEventListener('click', (e) => {
+      if (e.target.id === 'modalMask') closeModal();
+    });
+    $('#prevImg').addEventListener('click', () => stepPage(-1));
+    $('#nextImg').addEventListener('click', () => stepPage(1));
+    $('#favBtn').addEventListener('click', toggleFavorite);
+
+    $('#sendToWorkbench').addEventListener('click', () => {
+      const p = state.current;
+      if (!p) return;
+      state.wb.tab = 'positive';
+      $$('.wb-tabs button').forEach((b) => b.classList.toggle('on', b.dataset.wb === 'positive'));
+      wbAdd((p.tags || []).map((t) => t.en || t.name));
+      wbOpen();
+      toast(`已发送 ${p.tags?.length || 0} 个标签到工作台`);
+    });
+    $('#copyTags').addEventListener('click', () => {
+      const p = state.current;
+      if (!p) return;
+      copy((p.tags || []).map((t) => t.name).join(', '));
+    });
+    $('#copyPrompt').addEventListener('click', () => {
+      const p = state.current;
+      if (!p) return;
+      const groups = groupTags(p.tags);
+      const order = [4, 3, 0, 1, 5];
+      const list = order.flatMap((c) => (groups.get(c) || []).map((t) => t.en || t.name));
+      copy(list.join(', '));
+    });
+
+    $('#workbenchBtn').addEventListener('click', () => {
+      if ($('#workbench').hidden) wbOpen();
+      else $('#workbench').hidden = true;
+    });
+    $('#wbClose').addEventListener('click', () => ($('#workbench').hidden = true));
+    $$('.wb-tabs button').forEach((b) =>
+      b.addEventListener('click', () => {
+        state.wb.tab = b.dataset.wb;
+        $$('.wb-tabs button').forEach((x) => x.classList.toggle('on', x === b));
+        wbRender();
+      })
+    );
+    $('#wbText').addEventListener('input', () => {
+      const parts = $('#wbText')
+        .value.split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (state.wb.tab === 'positive') state.wb.pos = parts;
+      else state.wb.neg = parts;
+      $('#wbFoot').textContent = `${parts.length} 个标签 · ${$('#wbText').value.length} 字符`;
+    });
+    $('#wbNai').addEventListener('change', (e) => {
+      state.wb.nai = e.target.checked;
+      wbRender();
+    });
+    $('#wbCopy').addEventListener('click', () => copy($('#wbText').value));
+    $('#wbClear').addEventListener('click', () => {
+      if (state.wb.tab === 'positive') state.wb.pos = [];
+      else state.wb.neg = [];
+      wbRender();
+    });
+
+    $('#libSearch').addEventListener(
+      'input',
+      debounce(() => {
+        lib.q = $('#libSearch').value.trim();
+        lib.page = 1;
+        fetchLib(true);
+      }, 220)
+    );
+    $('#libSort').addEventListener('change', () => {
+      lib.sort = $('#libSort').value;
+      lib.page = 1;
+      fetchLib(true);
+    });
+    $('#libMore').addEventListener('click', () => {
+      lib.page += 1;
+      fetchLib(false);
+    });
+    $('#libChips').addEventListener('click', (e) => {
+      const chip = e.target.closest('.lib-chip');
+      if (chip) searchTag(chip.dataset.tag);
+    });
+
+    $('#srcSave').addEventListener('click', srcSave);
+    $('#srcCheck').addEventListener('click', srcCheck);
+    $('#srcRemove').addEventListener('click', srcRemove);
+    $('#srcCancel').addEventListener('click', () => ($('#srcMask').hidden = true));
+    $('#srcClose').addEventListener('click', () => ($('#srcMask').hidden = true));
+    $('#srcMask').addEventListener('click', (e) => {
+      if (e.target.id === 'srcMask') $('#srcMask').hidden = true;
+    });
+    $('#srcOpen').addEventListener('click', async () => {
+      const d = (state.dsList || []).find((x) => x.id === state.srcId);
+      const url = d?.url || $('#srcUrl').href;
+      if (!url) return;
+      const btn = $('#srcOpen');
+      btn.disabled = true;
+      try {
+        await api('/api/datasources/open', { method: 'POST', body: JSON.stringify({ id: state.srcId }) });
+        $('#srcHint').textContent = '已在你的浏览器里打开：登录后把 Cookie 或 API 凭证填进来保存。';
+      } catch (err) {
+        // 起不来就退回普通浏览器
+        window.open(url, '_blank', 'noopener');
+        $('#srcHint').textContent = '已用默认浏览器打开；登录后把 Cookie 或 API 凭证填进来保存。';
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $('#clearCacheBtn').addEventListener('click', async () => {
+      const btn = $('#clearCacheBtn');
+      btn.disabled = true;
+      try {
+        const r = await api('/api/cache/clear', { method: 'POST', body: JSON.stringify({}) });
+        toast(`已清空 ${r.removed} 个缓存文件，释放 ${fmtBytes(r.freedBytes || 0)}`);
+        refreshCacheInfo();
+      } catch (err) {
+        toast('清空失败：' + err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+    $$('.clear-key').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const [group, field] = btn.dataset.clear.split('.');
+        btn.disabled = true;
+        try {
+          await api('/api/settings', { method: 'POST', body: JSON.stringify({ [group]: { [field]: '' } }) });
+          toast('已清除');
+          await loadSettings();
+          refreshStatus();
+        } catch (err) {
+          toast('清除失败：' + err.message);
+        } finally {
+          btn.disabled = false;
+        }
+      })
+    );
+    /* P站 App API 登录（免 Cloudflare） */
+    const refreshAppState = async () => {
+      const st = await api('/api/pixiv-app/status').catch(() => ({ loggedIn: false }));
+      const el = $('#pixivAppState');
+      if (el) {
+        el.textContent = st.loggedIn ? '已登录' + (st.user ? '：' + st.user : '') : '未登录';
+        el.className = 'key-state' + (st.loggedIn ? ' ok' : '');
+      }
+      const info = $('#pixivDictInfo');
+      if (info) info.textContent = '本地词典已收录 ' + (st.dictSize || 0) + ' 条 P站 标签';
+    };
+    $('#pixivAppTokenSave')?.addEventListener('click', async () => {
+      const token = $('#pixivAppToken')?.value.trim();
+      if (!token) return toast('先粘贴 refresh_token');
+      try {
+        const d = await api('/api/pixiv-app/refresh-token', { method: 'POST', body: JSON.stringify({ token }) });
+        if (!d.ok) throw new Error(d.error || '保存失败');
+        $('#pixivAppToken').value = '';
+        toast('已保存' + (d.user ? '，账号：' + d.user : ''));
+        refreshAppState();
+        loadSettings();
+      } catch (err) {
+        toast('保存失败：' + err.message);
+      }
+    });
+
+    refreshAppState();
+
+    $('#probeBtn').addEventListener('click', probe);
+    $('#syncTags').addEventListener('click', async () => {
+      toast('正在重新同步词库，约需 10~30 秒…', 4000);
+      try {
+        const data = await api('/api/tags/sync', { method: 'POST' });
+        toast(`词库已更新：${data.tags.count.toLocaleString()} 条`);
+        refreshStatus();
+      } catch (err) {
+        toast('同步失败：' + err.message);
+      }
+    });
+
+    $('#colClose').addEventListener('click', () => ($('#colMask').hidden = true));
+    $('#colMask').addEventListener('click', (e) => {
+      if (e.target.id === 'colMask') $('#colMask').hidden = true;
+    });
+
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        if (!$('#colMask').hidden) return ($('#colMask').hidden = true);
+        if (!$('#modalMask').hidden) return closeModal();
+        if (!$('#workbench').hidden) return ($('#workbench').hidden = true);
+      }
+      if (e.key === '/' && !/input|textarea/i.test(document.activeElement.tagName)) {
+        e.preventDefault();
+        $('#searchInput').focus();
+      }
+      if (!$('#modalMask').hidden && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        stepPage(e.key === 'ArrowRight' ? 1 : -1);
+      }
+    });
+
+    let ticking = false;
+    window.addEventListener('scroll', () => {
+      if (ticking || state.view !== 'search') return;
+      ticking = true;
+      requestAnimationFrame(() => {
+        const nearBottom = window.innerHeight + window.scrollY > document.documentElement.scrollHeight - 600;
+        if (state.holdAppendUntil && Date.now() < state.holdAppendUntil) return;
+    if (nearBottom && state.hasMore && !state.loading) doSearch({ append: true });
+        ticking = false;
+      });
+    });
+  }
+
+  function copy(text) {
+    if (!text) return toast('没有可复制的内容');
+    navigator.clipboard
+      .writeText(text)
+      .then(() => toast(`已复制 ${text.length} 个字符`))
+      .catch(() => toast('复制失败，请手动选择'));
+  }
+
+  /* ------------------------------------------------------------ 启动 */
+
+  async function boot() {
+    applySidebar();
+    applyUiScale();
+    bind();
+    bindSpellView();
+    bindInvert();
+    applyDensity();
+    setupInfiniteScroll();
+    startAutoRefresh();
+    renderRecent();
+    await loadFavorites();
+    refreshStatus();
+    const params = new URLSearchParams(location.search);
+    if (params.get('q')) {
+      state.q = params.get('q');
+      $('#searchInput').value = state.q;
+      $('#clearBtn').hidden = false;
+    }
+    doSearch();
+  }
+
+  window.__wx = { state, checkNewPosts, flushNewPosts, renderCards, openDetail, stepPage, runSpell };
+
+  boot();
+})();

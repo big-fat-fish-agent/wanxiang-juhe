@@ -1,0 +1,10 @@
+{
+  "port": 8787,
+  "proxy": "",
+  "sources": { "pixiv": true, "gelbooru": true, "danbooru": true },
+  "pixiv": { "cookie": "" },
+  "gelbooru": { "apiKey": "", "userId": "", "host": "" },
+  "danbooru": { "base": "https://danbooru.donmai.us", "cookie": "", "reader": true, "userAgent": "" },
+  "filters": { "rating": "all", "pageSize": 42, "hideBlocked": true },
+  "blacklist": ["guro", "scat", "猎奇", "耽美", "furry", "gay", "BL"]
+}

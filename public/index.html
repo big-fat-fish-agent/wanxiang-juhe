@@ -1,0 +1,640 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>万象聚合 -Tag-</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
+<link rel="apple-touch-icon" href="/logo.png" />
+<link rel="stylesheet" href="/styles.css?v=20261202b" />
+</head>
+<body>
+<div class="app">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="brand-mark"><img src="/logo.png" alt="万象聚合" /></div>
+      <div class="brand-text">
+        <strong>万象聚合</strong>
+      </div>
+    </div>
+
+    <nav class="nav">
+      <button class="nav-item active" data-view="search" data-tip="聚合搜索：P / G / D 三站一起搜">
+        <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <span class="nav-label">聚合搜索</span>
+      </button>
+      <button class="nav-item" data-view="invert" data-tip="图片反推：上传一张图，反查它的标签">
+        <svg viewBox="0 0 24 24"><path d="m12 3 1.9 4.6L18.5 9.5l-4.6 1.9L12 16l-1.9-4.6L5.5 9.5l4.6-1.9Z"/><path d="M18 15l.8 2.2L21 18l-2.2.8L18 21l-.8-2.2L15 18l2.2-.8Z"/></svg>
+        <span class="nav-label">图片反推</span>
+      </button>
+      <button class="nav-item" data-view="spell" data-tip="魔法解析：从图里读出 prompt / seed / 采样器">
+        <svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/><circle cx="12" cy="12" r="3.2"/></svg>
+        <span class="nav-label">魔法解析</span>
+      </button>
+      <button class="nav-item" data-view="tags" data-tip="标签词库：查标签的中文译名和分类">
+        <svg viewBox="0 0 24 24"><path d="M3 12V5a2 2 0 0 1 2-2h7l9 9-9 9-9-9Z"/><circle cx="7.5" cy="7.5" r="1.4"/></svg>
+        <span class="nav-label">标签词库</span>
+      </button>
+      <button class="nav-item" data-view="fav" data-tip="收藏夹：收藏过的作品">
+        <svg viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z"/></svg>
+        <span class="nav-label">收藏夹</span> <em id="favCount">0</em>
+      </button>
+      <button class="nav-item" data-view="about" data-tip="免责声明">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 8h.01M11.5 11.5h1.5V16"/></svg>
+        <span class="nav-label">免责声明</span>
+      </button>
+      <button class="nav-item" data-view="settings" data-tip="设置：代理、凭据、过滤、缓存">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.7 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1A1.7 1.7 0 0 0 9 4.6h.1A1.7 1.7 0 0 0 10 3.1V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+        <span class="nav-label">设置</span>
+      </button>
+      <a class="nav-item nav-link" href="https://github.com/big-fat-fish-agent/wanxiang-juhe" target="_blank" rel="noopener noreferrer" data-tip="前往项目库：GitHub 仓库（源码 / 新版下载）">
+        <svg viewBox="0 0 24 24"><path d="M9 19c-4.3 1.4-4.3-2.2-6-2.6m12 4.6v-3.6c0-1 .1-1.4-.5-2 2.8-.3 5.5-1.4 5.5-6a4.6 4.6 0 0 0-1.3-3.2 4.3 4.3 0 0 0-.1-3.2s-1-.3-3.4 1.3a11.6 11.6 0 0 0-6.2 0C6.6 3.7 5.6 4 5.6 4a4.3 4.3 0 0 0-.1 3.2A4.6 4.6 0 0 0 4.2 10.4c0 4.6 2.7 5.7 5.5 6-.6.6-.6 1.2-.5 2v3.6"/></svg>
+        <span class="nav-label">项目库</span>
+      </a>
+    </nav>
+
+    <div class="side-block">
+      <div class="side-title">数据源
+        <button type="button" class="help-btn" id="dsHelpBtn" aria-label="连接方式">?</button>
+        <div class="help-pop" id="dsHelpPop" hidden>
+          <p>左侧每行都能点：点开打开对应网站。</p>
+          <p><b class="hp-k">G站 Gelbooru</b>用 API Key，设置里填好即可；也可以抓 Cookie。</p>
+          <p><b class="hp-k">D站 Danbooru</b>匿名只能搜 2 个标签；填 Cookie 后能看更多、更稳。</p>
+          <p><b class="hp-k">P站 Pixiv</b>不用 Cookie，也不过 Cloudflare——只走 App API，设置里粘贴 refresh_token 就行。</p>
+          <p>填凭据：点「打开网站」用系统默认浏览器开一个标签页（不会另起浏览器窗口），登录后把 Cookie 或 API Key 粘贴到下面的输入框保存。</p>
+          <p>读不出来时（Chrome v20 加密等）才会临时开一个受控窗口，拿完马上关掉。</p>
+          <p>想加新网站：点最下面的「＋ 添加数据源」，填名称和网址即可；要移除就打开它点「删除」。</p>
+          <p class="help-tip">鼠标移开就收起 · 点一下钉住 · 再点任意处关闭</p>
+        </div>
+      </div>
+      <div class="source-list" id="sourceList"></div>
+    </div>
+
+    <div class="side-block" id="recentBlock">
+      <div class="side-title">最近标签</div>
+      <div class="recent-tags" id="recentTags"><span class="side-empty">搜索过的标签会出现在这里</span></div>
+    </div>
+
+    <button type="button" class="side-toggle" id="sideToggle" title="收起侧栏（只留图标）" aria-label="收起侧栏">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5 8 12l7 7"/></svg>
+      <span class="side-toggle-label">收起侧栏</span>
+    </button>
+
+    <div class="side-foot">
+      <span id="tagIndexInfo">词库加载中…</span>
+    </div>
+  </aside>
+
+  <main class="main">
+    <header class="topbar">
+      <div class="search-wrap">
+        <svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+        <input id="searchInput" type="search" autocomplete="off" spellcheck="false"
+               placeholder="搜索标签 / 关键词；多个标签用空格分隔（同时满足），例如：face_focus cowboy_shot" />
+        <button class="clear-btn" id="clearBtn" hidden>×</button>
+        <div class="suggest" id="suggest" hidden></div>
+      </div>
+      <span class="search-limit" id="searchLimit" title="D站（Danbooru）匿名账号一条查询最多 2 个标签，多出来的会被丢掉；因为这类站点对标签数量有硬限制，用它做「多标签分类筛选」并不可靠，想精确筛选建议单独用支持多标签的站（G站）或直接在搜索框输两个标签。">ⓘ D站限 2 个标签</span>
+      <p class="search-hint">搜索框直接输入 <code>@作者名</code> 回车 = 只看这个作者的作品；也可以点卡片右上角的「同作者」</p>
+      <div class="toolbar">
+        <button class="btn ghost small auto-refresh-btn on" id="autoRefreshBtn" title="每 3 分钟自动检查有没有新作品，点一下关掉"><i class="dot"></i>自动刷新</button>
+        <button class="btn ghost small refresh-btn" id="refreshBtn" title="检查有没有新作品"><svg viewBox="0 0 24 24" class="ico"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>刷新</button>
+        <select id="ratingSel" title="内容分级">
+          <option value="all">全部分级</option>
+          <option value="safe">安全内容</option>
+          <option value="nsfw">仅 R18</option>
+        </select>
+        <select id="sortSel" title="排序">
+          <option value="new">最新</option>
+          <option value="popular">热门</option>
+        </select>
+        <button class="btn ghost small" id="densityBtn" title="切换卡片密度">紧密</button>
+        <button class="btn ghost" id="workbenchBtn">提示词工作台</button>
+      </div>
+    </header>
+
+    <section class="view" id="view-search">
+      <div class="statusline" id="statusline"></div>
+      <div class="quick-tags" id="quickTags" hidden></div>
+      <div class="filter-bar" id="filterBar" hidden></div>
+      <div class="home-cats" id="homeTagCats" hidden></div>
+      <div class="grid" id="grid"></div>
+      <div class="new-pill" id="newPill" hidden>▲ 有 <b id="newPillCount">0</b> 张新作品<span>点击查看</span></div>
+      <div class="scroll-sentinel" id="scrollSentinel"></div>
+      <div class="empty" id="empty" hidden>
+        <div class="empty-mark">🈳</div>
+        <p>还没有结果，换个关键词试试</p>
+      </div>
+      <div class="loadmore">
+        <button class="btn" id="loadMoreBtn" hidden>加载下一页</button>
+        <p class="end-note" id="gridEnd" hidden></p>
+      </div>
+    </section>
+
+    <section class="view hidden" id="view-invert">
+      <div class="panel spell-page">
+        <div class="panel-head">
+          <h2>图片反推 <small>PixAI Tagger v1.0 · 上传图片或粘贴链接，识别标签</small></h2>
+        </div>
+
+        <div class="spell-stage">
+          <div class="spell-preview" id="invPreviewWrap" hidden>
+            <img id="dzPreview" alt="" />
+            <button class="dz-clear" id="dzClear" title="清空">×</button>
+          </div>
+
+          <div class="dropzone spell-drop" id="dropzone">
+            <input type="file" id="fileInput" accept="image/*" hidden />
+            <div class="dz-inner" id="dzInner">
+              <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              <p><b>拖入图片</b> · 点击选择 · Ctrl+V 粘贴</p>
+              <span>png / jpg / webp，最大 30MB · 只在内存里过一遍</span>
+            </div>
+          </div>
+
+          <div class="spell-url-row">
+            <input id="invertUrl" type="text" placeholder="或粘贴图片链接，留空则用上面上传的图" />
+          </div>
+        </div>
+
+        <div class="inv-run">
+          <div class="inv-thr">
+            <label class="inv-thr-item">通用阈值
+              <input type="range" id="gTh" min="0" max="1" step="0.01" value="0.2" />
+              <b id="gThVal">0.20</b>
+            </label>
+            <label class="inv-thr-item">角色阈值
+              <input type="range" id="cTh" min="0" max="1" step="0.01" value="0.27" />
+              <b id="cThVal">0.27</b>
+            </label>
+          </div>
+          <button class="btn primary" id="invertBtn">开始反推</button>
+        </div>
+
+        <div class="inv-rule">
+          <b>阈值怎么调</b>
+          <ul>
+            <li>阈值就是<b>置信度下限</b>：只有分数 ≥ 阈值的标签才会出现在结果里。</li>
+            <li><b>调高 → 标签更少、更准</b>（0.5 往上基本只剩它很有把握的）；<b>调低 → 标签更多、更杂</b>（0.1 以下会把边缘猜测也带上）。</li>
+            <li>通用阈值管普通 / 画风标签，角色阈值只管角色和 IP；两档范围都是 0–1，默认 0.20 / 0.27。</li>
+            <li>结果里每个标签右边的小数字就是它的置信度，照着调就行。</li>
+          </ul>
+        </div>
+        <p class="hint">CPU 推理，通常 20~60 秒；同一张图 30 分钟内走缓存。只有点「开始反推」才会跑。</p>
+
+        <div class="spell-panel spell-view-out" id="invertResult" hidden>
+          <div class="result-head">
+            <strong>识别结果 <small id="invertMeta"></small></strong>
+            <div class="result-actions">
+              <button class="btn small primary" id="invSearch">用这些标签搜图</button>
+              <button class="btn small" id="invWorkbench">发送到工作台</button>
+              <button class="btn small ghost" id="invCopy">复制标签</button>
+            </div>
+          </div>
+          <div id="invGroups" class="tag-groups"></div>
+        </div>
+      </div>
+    </section>
+
+
+    <section class="view hidden" id="view-spell">
+      <div class="panel spell-page">
+        <div class="panel-head">
+          <h2>魔法解析 <small>从 AI 原图的 pnginfo 里读出生成参数 · 等同 spell.novelai.dev</small></h2>
+        </div>
+
+        <div class="spell-stage">
+          <div class="spell-preview" id="spellPreviewWrap" hidden>
+            <img id="spellPreview" alt="" />
+            <button class="dz-clear" id="spellDzClear" title="清空">×</button>
+          </div>
+
+          <div class="dropzone spell-drop" id="spellDrop">
+            <input type="file" id="spellFile" accept="image/*" hidden />
+            <div class="dz-inner" id="spellDzInner">
+              <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+              <p><b>拖入图片</b> · 点击选择 · Ctrl+V 粘贴</p>
+              <span>png / jpg / webp，最大 30MB · 只在内存里读，不落盘</span>
+            </div>
+          </div>
+
+          <div class="spell-url-row">
+            <input id="spellUrl" type="text" placeholder="或粘贴图片链接，回车直接解析" />
+          </div>
+        </div>
+
+        <div class="spell-panel spell-view-out" id="spellViewOut" hidden></div>
+      </div>
+    </section>
+
+    <section class="view hidden" id="view-tags">
+      <div class="lib-wrap">
+        <aside class="lib-side">
+          <div class="lib-side-block">
+            <div class="lib-side-title">分类目录</div>
+            <div class="lib-nav-list" id="libGroups"></div>
+          </div>
+          <div class="lib-side-foot" id="libFoot"></div>
+        </aside>
+        <div class="lib-main">
+          <div class="lib-bar">
+            <div class="lib-head"><b id="libTitle">全部标签</b><span id="libCount"></span></div>
+            <div class="lib-tools">
+              <input id="libSearch" type="search" placeholder="搜索中英文标签…" />
+              <select id="libSort">
+                <option value="count">引用最多</option>
+                <option value="name">名称 A-Z</option>
+              </select>
+            </div>
+          </div>
+          <div class="lib-chips" id="libChips"></div>
+          <div class="lib-more"><button class="btn ghost small" id="libMore" hidden>加载更多</button></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view hidden" id="view-fav">
+      <div class="panel">
+        <div class="panel-head"><h2>收藏夹 <small id="favTotal"></small></h2></div>
+        <div class="grid" id="favGrid"></div>
+        <div class="empty" id="favEmpty" hidden><div class="empty-mark">☆</div><p>还没有收藏，点开图片后按「收藏」</p></div>
+      </div>
+    </section>
+
+    <section class="view hidden" id="view-about">
+      <div class="about-wrap">
+        <div class="about-card">
+          <div class="about-fish">🐟</div>
+          <h2>免责声明</h2>
+          <p class="about-lead">该网站由 <strong>大肥鱼</strong> 全权编写，代码公开在 <a class="about-link" href="https://github.com/big-fat-fish-agent/wanxiang-juhe" target="_blank" rel="noopener noreferrer">GitHub · big-fat-fish-agent/wanxiang-juhe</a>。</p>
+          <p>如果有问题，也和我们没啥关系 —— 毕竟这玩意是个<strong>单机启动</strong>的东西，跑在你自己的电脑上，不联网上报，也没人替你兜底。</p>
+          <p>反正以后也不一定更新，想加功能自己用肥鱼加就行了。</p>
+          <p class="about-sign">—— 大肥鱼</p>
+          <ul class="about-list">
+            <li>数据全在本地：<code>data/config.json</code> 里明文存着 Cookie / API Key，泄露了别怪我们。</li>
+            <li>搜出来的图、标签、文字，版权都归原站和原画师，这里只负责显示。</li>
+            <li>想改功能？看同目录的《肥鱼指导手册》，照着抄就行。</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section class="view hidden" id="view-settings">
+      <div class="panel settings">
+        <div class="panel-head"><h2>设置</h2></div>
+
+        <div class="settings-grid">
+          <div class="settings-main">
+<fieldset>
+              <legend>网络 / 代理</legend>
+              <div class="proxy-status" id="proxyStatus">
+                <span class="proxy-dot" id="proxyDot"></span>
+                <span id="proxyText">检测中…</span>
+                <button type="button" class="btn ghost small" id="proxyScan">重新检测</button>
+              </div>
+              <p class="hint" id="proxyHint">代理开着就自动走代理；没开就走直连。</p>
+              <div class="row proxy-modes">
+                <label class="radio"><input type="radio" name="proxyMode" value="auto" checked /> 自动（跟随系统代理 / 本机常见端口）</label>
+                <label class="radio"><input type="radio" name="proxyMode" value="manual" /> 手动指定</label>
+                <label class="radio"><input type="radio" name="proxyMode" value="direct" /> 直连</label>
+              </div>
+              <label id="proxyManualWrap" hidden>代理地址 <input id="cfgProxy" placeholder="http://127.0.0.1:7890" /></label>
+              <p class="hint">改完保存后需要重启服务生效（唤醒器会自动拉起新的）。</p>
+            </fieldset>
+
+<fieldset>
+              <legend>G站 Gelbooru</legend>
+              <div class="src-section">
+                <div class="src-section-title">API</div>
+                <label>API Key <input id="cfgGelKey" placeholder="可整段粘贴 &api_key=...&user_id=...，会自动拆开" />
+                  <span class="key-row"><span class="key-state" id="cfgGelKeyState">未设置</span><button type="button" class="link-btn clear-key" data-clear="gelbooru.apiKey" hidden>清除</button></span>
+                </label>
+                <p class="hint">在 gelbooru.com 的 <code>Options → API Access Credentials</code> 里能拿到一长串 <code>&amp;api_key=xxx&amp;user_id=123</code>，整段粘到上面即可，保存时自动拆成 API Key 和 User ID。</p>
+                <label>User ID <input id="cfgGelUser" placeholder="数字 User ID" /></label>
+                <label>自定义域名 <input id="cfgGelHost" placeholder="留空自动：有 Key 用 gelbooru.com，否则 safebooru.org" /></label>
+                <p class="hint">不填也能用，此时自动走 safebooru.org（同引擎、免 Key、只有全年龄内容）。</p>
+              </div>
+              <div class="src-section">
+                <div class="src-section-title">Cookie <span class="src-optional">可选</span></div>
+                <label class="col">Cookie
+                  <textarea id="cfgGelCookie" rows="2" placeholder="一般不用填：G站 用 API Key 就够了；填了会在请求里一起带上"></textarea>
+                  <span class="key-row"><span class="key-state" id="cfgGelCookieState">未设置</span><button type="button" class="link-btn clear-key" data-clear="gelbooru.cookie" hidden>清除</button></span>
+                </label>
+              </div>
+            </fieldset>
+
+<fieldset>
+              <legend>D站 Danbooru</legend>
+              <label>站点地址 <input id="cfgDanBase" placeholder="https://danbooru.donmai.us" /></label>
+              <div class="src-section">
+                <div class="src-section-title">API</div>
+                <label>登录名（login） <input id="cfgDanLogin" placeholder="D站右上 My Account 里的用户名" /></label>
+                <label>API Key <input id="cfgDanKey" placeholder="My Account → Profile → 最下面的 API Key（点 View 查看）" />
+                  <span class="key-row"><span class="key-state" id="cfgDanKeyState">未设置</span><button type="button" class="link-btn clear-key" data-clear="danbooru.apiKey" hidden>清除</button></span>
+                </label>
+                <p class="hint">API 路径：登录 danbooru.donmai.us → 右上 <b>My Account</b> → <b>Profile</b> → 页面最下面 <b>Statistics</b> 里那行 <b>API Key</b>，点 <b>View</b> 查看。Key 不会过期，填了比 Cookie 稳。</p>
+              </div>
+              <div class="src-section">
+                <div class="src-section-title">Cookie <span class="src-optional">可选</span></div>
+                <label class="col">Cookie 或 cURL
+                  <textarea id="cfgDanCookie" rows="3" placeholder="粘贴整段 Cookie；或 F12 右键请求 → Copy as cURL 后整段粘贴（会自动提取 cookie）"></textarea>
+                  <span class="key-row"><span class="key-state" id="cfgDanCookieState">未设置</span><button type="button" class="link-btn clear-key" data-clear="danbooru.cookie" hidden>清除</button></span>
+                </label>
+              <details class="howto">
+                <summary>怎么拿到这个 Cookie？</summary>
+                <ol>
+                  <li>Chrome / Edge 打开 <code>https://danbooru.donmai.us</code>，确认能看到正常页面（不是 “Just a moment...”）</li>
+                  <li>按 <kbd>F12</kbd> → <b>Network</b> 面板 → 筛选框输入 <code>posts.json</code>（或选 Fetch/XHR）→ <kbd>Ctrl</kbd>+<kbd>R</kbd> 刷新</li>
+                  <li>点列表里那条 <code>posts.json</code> 请求，右侧 <b>Headers → Request Headers</b>，找到一整行 <code>cookie:</code></li>
+                  <li>最省事：右键该请求 → <b>Copy → Copy as cURL</b>，把整段粘到上面输入框，保存时会自动抽出 cookie</li>
+                </ol>
+                <p class="hint">cf_clearance 是 HttpOnly，在 Console 里敲 <code>document.cookie</code> 是看不到它的，必须从 Network 的请求头里拿。</p>
+              </details>
+              <button class="btn ghost small" id="probeBtn">测试连接</button>
+              <span class="probe-result" id="probeResult"></span>
+              </div>
+            </fieldset>
+
+<fieldset>
+              <legend>P站 Pixiv</legend>
+              <div class="src-section">
+                <div class="src-section-title">API</div>
+                <div class="appapi-box">
+                  <div class="appapi-head">
+                    <b>App API（免 Cloudflare 验证，推荐）</b>
+                    <span id="pixivAppState">未登录</span>
+                  </div>
+                  <p class="hint">需要<b>用手机</b>登录 P站 拿到 refresh_token：手机装 Pixez（安卓第三方 P站 客户端）→ 登录 → 导出 <code>refresh_token</code> → 粘到下面保存。电脑浏览器走不完手机 App 的最后一步跳转，所以这一步只能用手机。</p>
+                  <p class="pixez-line">Pixez 下载：<a href="https://github.com/ultranity/Pix-EzViewer" target="_blank" rel="noopener">https://github.com/ultranity/Pix-EzViewer</a></p>
+                  <div class="appapi-actions">
+                    <input id="pixivAppToken" type="text" placeholder="粘贴手机导出的 refresh_token" />
+                    <button type="button" class="btn small primary" id="pixivAppTokenSave">保存 token</button>
+                  </div>
+                  <p class="hint">保存后 P站 搜索、作品详情、多图页全部走 <code>app-api.pixiv.net</code>，不再触发验证；access_token 到期会自动用这个 refresh_token 续期。</p>
+                </div>
+              </div>
+              <div class="src-section">
+                <div class="src-section-title">Cookie <span class="src-optional">可选</span></div>
+                <label class="col">Cookie（下载原图兜底）
+                  <textarea id="cfgPixCookie" rows="2" placeholder="一般不用填；只是 R18 图下载不稳时兜底。可直接粘 PHPSESSID=... 那一串"></textarea>
+                  <span class="key-row"><span class="key-state" id="cfgPixCookieState">未设置</span><button type="button" class="link-btn clear-key" data-clear="pixiv.cookie" hidden>清除</button></span>
+                </label>
+                <details class="howto">
+                  <summary>怎么拿到 PHPSESSID？</summary>
+                  <ol>
+                    <li>浏览器登录 P站，按 <kbd>F12</kbd> → <b>Application（应用）</b></li>
+                    <li>左侧 <b>Storage → Cookies → https://www.pixiv.net</b></li>
+                    <li>找到 <b>PHPSESSID</b>，复制它那一行的 <b>Value</b></li>
+                    <li>粘到上面输入框，保存为 <code>PHPSESSID=那一串</code>（不写前缀也行，会自动补）</li>
+                  </ol>
+                </details>
+              </div>
+            </fieldset>
+          </div>
+          <div class="settings-side">
+<fieldset>
+              <legend>图片缓存</legend>
+              <p class="hint" id="cacheInfo">统计中…</p>
+              <div class="row">
+                <button class="btn ghost small" id="clearCacheBtn">立即清空</button>
+                <label class="check" style="margin:0"><input type="checkbox" id="cfgCacheAutoClear" /> 关闭网页时自动清空</label>
+              </div>
+              <p class="hint">默认不清理，图片缓存会一直留着，下次打开更快；想省磁盘再打开上面的开关</p>
+            </fieldset>
+
+<fieldset>
+              <legend>过滤</legend>
+              <label class="col">屏蔽标签 <textarea id="cfgBlacklist" rows="2" placeholder="用逗号分隔，例如：guro, scat, 猎奇"></textarea></label>
+              <label class="check"><input type="checkbox" id="cfgHideBlocked" checked /> 命中屏蔽词的作品不显示</label>
+              <label class="col">界面字体大小
+                <div class="seg" id="cfgUiFont">
+                  <button type="button" data-scale="0.9">小</button>
+                  <button type="button" data-scale="1" class="on">标准</button>
+                  <button type="button" data-scale="1.12">大</button>
+                  <button type="button" data-scale="1.25">特大</button>
+                </div>
+              </label>
+              <p class="hint">只放大侧栏、顶栏、设置页和弹窗这些界面元素；作品卡片里的字保持原大小，不跟着变。</p>
+            </fieldset>
+          </div>
+        </div>
+
+        <div class="settings-actions">
+          <a class="hint github-link" href="https://github.com/big-fat-fish-agent/wanxiang-juhe" target="_blank" rel="noopener noreferrer" title="源码仓库：欢迎提 issue / PR">GitHub 仓库 ↗</a>
+          <span class="hint" id="buildStamp" style="margin-right:auto"></span>
+          <button class="btn primary" id="saveSettings">保存设置</button>
+          <button class="btn" id="syncTags">重新同步 AItag 词库</button>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<!-- 数据源弹窗 -->
+<div class="modal-mask" id="srcMask" hidden>
+  <div class="modal src-modal">
+    <button class="modal-close" id="srcClose">×</button>
+    <div class="col-head">
+      <div>
+        <h3 id="srcTitle">数据源</h3>
+        <p id="srcSub">点击标签打开网站，登录后把 Cookie 或 API 凭证填进来保存</p>
+      </div>
+      <span class="src-status" id="srcStatus">未检测</span>
+    </div>
+    <div class="src-body">
+      <a class="src-link" id="srcUrl" target="_blank" rel="noopener">—</a>
+      <div class="src-add" id="srcAddFields" hidden>
+        <label class="col">名称<input id="srcNameInput" type="text" placeholder="例如：我的图床" maxlength="40" /></label>
+        <label class="col">网址<input id="srcUrlInput" type="url" placeholder="https://example.com" /></label>
+      </div>
+      <div class="src-api-fields" id="srcGelFields" hidden>
+        <label class="col">API Key
+          <input id="srcGelKey" type="text" placeholder="可整段粘贴 &api_key=xxx&user_id=123，会自动拆开" />
+        </label>
+        <label class="col">User ID
+          <input id="srcGelUser" type="text" placeholder="数字 User ID" />
+        </label>
+      </div>
+      <div class="src-api-fields" id="srcApiFields" hidden>
+        <label class="col">API Key
+          <input id="srcApiKey" type="text" placeholder="粘贴 API Key（留空表示不用 Key，改走 Cookie）" />
+        </label>
+        <label class="col">登录名（login）
+          <input id="srcLogin" type="text" placeholder="D站右上 My Account → Profile 里的用户名" />
+        </label>
+      </div>
+      <div class="src-api-fields" id="srcPixTokenWrap" hidden>
+        <label class="col">refresh_token 凭据
+          <input id="srcPixToken" type="text" placeholder="粘贴手机 Pixez 导出的 refresh_token；留空表示不修改" />
+        </label>
+        <p class="hint">填这里跟去「设置 → P站 → App API」粘贴是同一件事，保存后立即验证并写盘。</p>
+      </div>
+      <label class="col" id="srcCookieWrap">Cookie（留空表示不需要）
+        <textarea id="srcCookie" rows="1" spellcheck="false" placeholder="手动粘贴 Cookie"></textarea>
+      </label>
+      <p class="src-direct" id="srcDirect"><span class="src-direct-dot"></span><span id="srcDirectText">直连：检测中</span></p>
+      <p class="hint" id="srcHint">填好 Cookie 或 API 凭证后点保存，会自动测试连接。</p>
+      <div class="src-api-tip" id="srcGelApiTip" hidden>
+        <b>G站 用 API Key 比 Cookie 稳（推荐）</b>
+        <ol>
+          <li>在浏览器打开 <a href="https://gelbooru.com/index.php?page=account&amp;s=options" target="_blank" rel="noopener">gelbooru.com → Theme → Options</a>（已登录状态）</li>
+          <li>页面里找 <code>API Access Credentials</code>，里面有 <code>api_key</code> 和 <code>user_id</code> 两行</li>
+          <li>把那一整段（形如 <code>&amp;api_key=xxxx&amp;user_id=123456</code>）直接粘到上面的 Cookie 框，保存时会自动拆成 Key 和 User ID</li>
+          <li>保存后点「测试连接」，状态变成可用就行</li>
+        </ol>
+        <p class="hint">API Key 只跟账号绑定，不会过期；Cookie 会掉，所以能填 Key 就别用 Cookie。填了 Key 之后，R18 内容也能正常拿到。</p>
+        <a class="btn small" id="srcGelApiOpen" href="https://gelbooru.com/index.php?page=account&amp;s=options" target="_blank" rel="noopener noreferrer">打开 API 页面</a>
+      </div>
+      <div class="src-api-tip" id="srcGelCookieTip" hidden>
+        <b>怎么找 Cookie（Application 面板 · pass_hash）</b>
+        <ol>
+          <li>浏览器登录 gelbooru.com，按 <b>F12</b> → <b>Application（应用）</b></li>
+          <li>左侧 <b>Storage → Cookies → https://gelbooru.com</b></li>
+          <li>表格里找 <code>pass_hash</code> 这一行，复制它那一栏的 <b>Value</b>（一串 40 多位字符，就是登录态）</li>
+          <li>顺手把 <code>user_id</code> 的 Value 也抄下来（纯数字，比如 123456）</li>
+          <li>拼成下面这样粘进上面的 Cookie 框：<br />
+            <code>pass_hash=你复制的值; user_id=你的数字ID</code></li>
+        </ol>
+        <p class="hint">G站 的网页登录态主要靠 <code>pass_hash</code>；<code>user_id</code> 是配套的账号 ID。两个一起带最稳。<br />
+          <code>pass_hash</code> 是 HttpOnly，Console 里 <code>document.cookie</code> 看不到，只能从 Application 面板或 Network 请求头里拿。<br />
+          不过 G站 更推荐走上面的 API Key（不会过期）；Cookie 只在你不想用 Key、或 Key 被限流时才需要。</p>
+      </div>
+
+      <div class="src-api-tip" id="srcDanApiTip" hidden>
+        <b>D站 用 API Key（比 Cookie 稳，推荐）</b>
+        <ol>
+          <li>登录 danbooru.donmai.us，右上角点 <b>My Account</b></li>
+          <li>进 <b>Profile</b>（或直接打开 <a href="https://danbooru.donmai.us/profile" target="_blank" rel="noopener">danbooru.donmai.us/profile</a>）</li>
+          <li>页面最下面的 <b>Statistics</b> 里有一行 <b>API Key</b>，后面跟着 <b>View (help)</b>，点 <b>View</b> 就能看到 Key</li>
+          <li>把上面的登录名和这个 Key 填进「登录名 / API Key」两个框，点保存，会自动测试连接</li>
+        </ol>
+        <p class="hint">D站 的 Key 不会过期；填了 Key 之后匿名只能查 2 个标签的限制也会放宽。不想用 Key 就还按老办法填 Cookie。</p>
+        <a class="btn small" id="srcDanApiOpen" href="https://danbooru.donmai.us/profile" target="_blank" rel="noopener noreferrer">打开 My Account</a>
+      </div>
+
+      <div class="src-api-tip" id="srcDanCookieTip" hidden>
+        <b>怎么找 Cookie（Application 面板）</b>
+        <ol>
+          <li>浏览器登录 danbooru.donmai.us，按 <b>F12</b> → <b>Application（应用）</b></li>
+          <li>左侧 <b>Storage → Cookies → https://danbooru.donmai.us</b></li>
+          <li>表格里找这两行：<code>_danbooru2_session</code>（登录态）和 <code>cf_clearance</code>（过 Cloudflare 盾）</li>
+          <li>分别复制它们的 <b>Value</b>，拼成下面这样粘进 Cookie 框：<br />
+            <code>_danbooru2_session=xxxx; cf_clearance=yyyy</code></li>
+        </ol>
+        <p class="hint">两个都得有：少了 <code>cf_clearance</code> 会被 Cloudflare 挡，少了 <code>_danbooru2_session</code> 就退回匿名。用 Network 面板右键请求 → Copy as cURL 粘贴，效果一样。</p>
+      </div>
+
+      <p class="hint" id="srcPixivTip" hidden>P站 的网页接口经常被 Cloudflare 拦，正路是用 App 接口：<b>用手机登录 P站 导出 refresh_token</b>（推荐 Pixez —— <a href="https://github.com/ultranity/Pix-EzViewer" target="_blank" rel="noopener">https://github.com/ultranity/Pix-EzViewer</a> —— 登录后导出），再到「设置 → P站 Pixiv → App API」粘贴保存。<br />如果只是要确认登录状态且防止出现 R18 图下载出问题的意外：在浏览器登录 P站 后，F12 → <b>Application（应用）→ Storage → Cookies → https://www.pixiv.net</b>，找到 <b>PHPSESSID</b>，复制它那一行的 <b>Value</b>（不是整段 Cookie 串，就这一串字符）。</p>
+      <div class="src-actions">
+        <button class="btn small" id="srcOpen">打开网站</button>
+        <button class="btn small" id="srcCheck">测试连接</button>
+        <button class="btn small primary" id="srcSave">保存</button>
+        <button class="btn small ghost" id="srcRemove" hidden>删除</button>
+        <button class="btn small ghost" id="srcCancel" hidden>取消</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 标签词库选择器（自定常用标签用） -->
+<div class="modal-mask" id="tagPickMask" hidden>
+  <div class="modal tagpick">
+    <button class="modal-close" id="tagPickClose">×</button>
+    <div class="tp-head">
+      <div class="pk-tabs" id="pkTabs">
+        <button class="pk-tab on" data-tab="index">标签词库</button>
+        <button class="pk-tab" data-tab="pixiv">P站词库</button>
+      </div>
+      <input id="tagPickInput" type="search" autocomplete="off" spellcheck="false" placeholder="搜中文或英文名，例如：猫耳 / cat_ears" />
+    </div>
+    <div class="tp-list" id="tagPickList"><p class="side-empty">输入关键词，或直接看热门标签</p></div>
+    <div class="tp-foot"><span id="tagPickHint">点一行即可钉到「自定常用标签」</span></div>
+  </div>
+</div>
+
+<!-- 详情弹窗 -->
+<div class="modal-mask" id="modalMask" hidden>
+  <div class="modal">
+    <button class="modal-close" id="modalClose">×</button>
+    <div class="modal-body">
+      <div class="viewer">
+        <img id="viewerImg" alt="" />
+        <button class="viewer-arrow prev" id="prevImg" title="上一张（←）">‹</button>
+        <button class="viewer-arrow next" id="nextImg" title="下一张（→）">›</button>
+        <div class="viewer-nav">
+          <span id="viewerCount">1 / 1</span>
+        </div>
+        <a class="viewer-orig" id="origLink" target="_blank" rel="noreferrer">查看原图</a>
+      </div>
+      <div class="detail">
+        <div class="detail-head">
+          <div>
+            <div class="detail-title" id="detailTitle">—</div>
+            <div class="detail-sub" id="detailSub"></div>
+          </div>
+          <button class="icon-btn" id="favBtn" title="收藏">☆</button>
+        </div>
+        <div class="detail-meta" id="detailMeta"></div>
+        <div class="detail-actions">
+          <button class="btn primary" id="sendToWorkbench">发送到提示词工作台</button>
+          <button class="btn" id="copyTags">复制全部标签</button>
+          <button class="btn" id="copyPrompt">复制提示词</button>
+          <button class="btn ghost" id="invertFromPost">反推这张图</button>
+          <a class="btn ghost" id="openSource" target="_blank" rel="noreferrer">打开原站</a>
+          <a class="btn ghost" id="authorHome" target="_blank" rel="noreferrer" hidden>作者主页</a>
+          <button class="btn spell" id="spellBtn" hidden title="从原图的 pnginfo 里读 Stable Diffusion 生成参数">法术解析</button>
+        </div>
+        <div class="tag-groups" id="tagGroups"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 法术解析弹窗 -->
+<div class="modal-mask" id="spellMask" hidden>
+  <div class="modal spell-modal">
+    <button class="modal-close" id="spellClose">×</button>
+    <div class="spell-panel" id="spellPanel"></div>
+  </div>
+</div>
+
+<!-- 合集弹窗 -->
+<div class="modal-mask" id="colMask" hidden>
+  <div class="modal col-modal">
+    <button class="modal-close" id="colClose">×</button>
+    <div class="col-head">
+      <div>
+        <h3 id="colTitle">合集</h3>
+        <p id="colSub"></p>
+      </div>
+      <a class="btn" id="colLink" target="_blank" rel="noreferrer">打开系列页</a>
+    </div>
+    <div class="col-grid" id="colGrid"></div>
+  </div>
+</div>
+
+<!-- 提示词工作台 -->
+<aside class="workbench" id="workbench" hidden>
+  <div class="wb-head">
+    <strong>提示词工作台</strong>
+    <button class="icon-btn" id="wbClose">×</button>
+  </div>
+  <div class="wb-tabs">
+    <button class="on" data-wb="positive">正面</button>
+    <button data-wb="negative">负面</button>
+  </div>
+  <textarea id="wbText" class="wb-text" placeholder="从作品发送过来的标签会出现在这里…"></textarea>
+  <div class="wb-chips" id="wbChips"></div>
+  <div class="wb-tools">
+    <label class="check small"><input type="checkbox" id="wbNai" /> NAI 格式</label>
+    <button class="btn small" id="wbCopy">复制</button>
+    <button class="btn small ghost" id="wbClear">清空</button>
+  </div>
+  <div class="wb-foot" id="wbFoot"></div>
+</aside>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/app.js?v=20261202b"></script>
+</body>
+</html>
