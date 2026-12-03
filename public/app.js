@@ -468,6 +468,7 @@
       const why = Object.values(data.sources || {}).map((v) => v.error || v.note).filter(Boolean)[0] || '';
       toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
     }
+    for (const post of state.posts) if (!post._pg) post._pg = page;
     state.posts = sortPostsAll(state.posts);
     // AI 过滤已在服务端完成（ai=hide/only），前端不再二次筛，避免把服务端筛好的 AI 图又丢掉
     renderCards($('#grid'), state.posts);
@@ -1748,7 +1749,11 @@
   function cmpPosts(a, b) {
     // 最热：顺序由服务端给（P站当日榜 / D站 order:rank / G站按评分），前端不再重排
     if (state.sort === 'popular') return 0;
-    // 最新：严格按发布时间倒序（允许某一站连续一大片）
+    // 最新：先按「第几页」从上到下，页内严格按发布时间倒序。
+    // 这样新加载的一页一定出现在下面（不会把已经看过的内容顶下去），页内三站自然交错。
+    const pa = a._pg || 1;
+    const pb = b._pg || 1;
+    if (pa !== pb) return pa - pb;
     return tsOf(b) - tsOf(a);
   }
   function tsOf(p) {

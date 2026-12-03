@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261207o" />
+<link rel="stylesheet" href="/styles.css?v=20261207p" />
 </head>
 <body>
 <div class="app">
@@ -99,6 +99,7 @@
               <li>设置页「保存设置」移到「过滤」下面，并补上点击绑定（之前点了没反应）</li>
               <li>「关闭网页时自动清空」真正生效：保存后立即更新内存、启动就同步开关、关页用 keepalive 请求清缓存</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
+              <li>排序改成「页优先、页内按时间」：新加载的一页一定接在下面，不会把新卡片插到上面看不到；页内仍然是三站交错</li>
               <li>G站 改为只走 safebooru（免 Key、仅全年龄），R18 交给 P站 / D站</li>
               <li>状态栏恢复成绿色「加载完成」/ 红色「加载失败」</li>
               <li>翻页按「真正新增」判断：某站这一页回来但全是已加载过的（去重后 0 张），自动往后多要几页这个站，P站 不会再整页消失</li>
@@ -763,6 +764,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261207o"></script>
+<script src="/app.js?v=20261207p"></script>
 </body>
 </html>
