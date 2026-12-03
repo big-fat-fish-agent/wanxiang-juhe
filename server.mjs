@@ -1050,7 +1050,8 @@ const server = http.createServer(async (req, res) => {
     }
     if (pathname === '/api/pixiv-app/token' && req.method === 'POST') {
       const body = await readBody(req);
-      const token = String(body?.refreshToken || body?.token || '').trim();
+      // 没填 token 就测当前已保存的会话（「测试连接」常用这个）
+      const token = String(body?.refreshToken || body?.token || '').trim() || (getConfig().pixiv?.refreshToken || '');
       if (!token) return sendJSON(res, 400, { ok: false, error: '缺少 refresh_token' });
       try {
         const hit = await testRefreshToken(token);
@@ -1074,7 +1075,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.6', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.7', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
