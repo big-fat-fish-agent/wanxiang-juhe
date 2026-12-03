@@ -443,14 +443,17 @@
       jobs.push({ key: 'gsafe', label: 'G站·全年龄', url: urlFor('gelbooru', 'safe') });
       jobs.push({ key: 'gslow', label: 'G站·本家', url: urlFor('gelbooru', 'slow'), slow: true });
     }
+    const slowJobs = jobs.filter((j) => j.slow);
+    const fastJobs = jobs.filter((j) => !j.slow);
     const acc = {
+      slowPending: slowJobs.length,
       base: append ? state.posts.slice() : [],
       seen: new Set(append ? state.posts.map((p) => p.uid) : []),
       posts: [],
       sources: {},
       errors: [],
       done: 0,
-      need: jobs.length,
+      need: fastJobs.length,
       hasMore: false,
       finished: {},
     };
@@ -468,7 +471,7 @@
       updateGridEnd();
       renderFilterBar();
       renderHomeCats(true);
-      const all = acc.done >= acc.need;
+      const all = acc.done >= acc.need && acc.slowPending === 0;
       const steps = jobs
         .map((j) => `<span class="pill${acc.finished[j.key] ? ' good' : ''}">${esc(j.label)}${acc.finished[j.key] ? ' ✓' : ' …'}</span>`)
         .join('');
@@ -481,12 +484,14 @@
     };
     paint(true);
     await Promise.all(
-      jobs.map(async (job) => {
+      fastJobs.map(async (job) => {
         try {
           const ctrl = new AbortController();
           const onAbort = () => ctrl.abort();
           if (signal) signal.addEventListener('abort', onAbort, { once: true });
-          const timer = setTimeout(() => ctrl.abort(), 130000);
+          // 翻页时 G站本家别拖太久：9 秒没回来就先收工，安全站的结果已经在了
+          const limitMs = job.slow && append ? 9000 : 130000;
+          const timer = setTimeout(() => ctrl.abort(), limitMs);
           let data;
           try {
             data = await api(job.url, { retries: 1, signal: ctrl.signal });
@@ -510,6 +515,31 @@
         }
       })
     );
+    // 慢任务（G站本家）后台继续：先把「加载下一页」按钮放开，回来了再插进正确位置
+    slowJobs.forEach((job) => {
+      const ctrl = new AbortController();
+      const onAbort = () => ctrl.abort();
+      if (signal) signal.addEventListener('abort', onAbort, { once: true });
+      const limitMs = append ? 9000 : 25000;
+      const timer = setTimeout(() => ctrl.abort(), limitMs);
+      api(job.url, { retries: 1, signal: ctrl.signal })
+        .then((data) => {
+          const srcKey = 'gelbooru';
+          if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
+          const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
+          for (const p of fresh) acc.seen.add(p.uid);
+          acc.posts.push(...fresh);
+          acc.hasMore = acc.hasMore || Boolean(data.hasMore);
+        })
+        .catch(() => {})
+        .finally(() => {
+          clearTimeout(timer);
+          if (signal) signal.removeEventListener('abort', onAbort);
+          acc.slowPending = Math.max(0, acc.slowPending - 1);
+          acc.finished[job.key] = true;
+          if (!signal || !signal.aborted) paint();
+        });
+    });
     cachePut(page, {
       posts: acc.posts, // 已按 sort 混排
       page,
@@ -531,7 +561,10 @@
       state.lastQuery = qNow;
       append = false;
     }
-    if (state.loading) return;
+    if (state.loading) {
+      if (append) state.pendingAppend = true;
+      return;
+    }
 
     const page = append ? state.page + 1 : 1;
     // 有缓存就先把图铺出来（点标签 / 取消标签几乎立刻有画面），再去后台刷新
@@ -589,6 +622,10 @@
       // 加载期间用户又点了筛选/搜索：现在补跑
       // 手动刷新的「不吃缓存」标记在这一轮真正跑完后清掉
       state.forceFresh = false;
+      if (state.pendingAppend) {
+        state.pendingAppend = false;
+        setTimeout(() => doSearch({ append: true }), 0);
+      }
       if (state.pendingSearch) {
         state.pendingSearch = false;
         setTimeout(() => doSearch(), 0);
