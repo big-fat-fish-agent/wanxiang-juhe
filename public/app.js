@@ -917,6 +917,8 @@
     if (sel.length !== next.length) queueSearch();
   }
 
+  let catSig = '';
+
   async function renderHomeCats() {
     const box = $('#homeTagCats');
     if (!box) return;
@@ -947,6 +949,17 @@
       return;
     }
     box.hidden = false;
+    const sig = JSON.stringify({
+      g: (catCache?.groups || []).map((g) => [g.id, g.title, (g.tags || []).length]),
+      c: (state.customTags || []).map((t) => t.en),
+      p: (state.pixivSel || []).slice().sort(),
+    });
+    if (sig === catSig && box.childElementCount) {
+      syncCatSelection();
+      trimCatRows();
+      return;
+    }
+    catSig = sig;
     box.innerHTML =
       `<div class="cats-head"><b>标签分类</b><span>点标签叠加筛选，再点一次取消；年代只能选一个</span></div>` +
       [customGroup(), pixivGroup(), ...(catCache?.groups || [])]
@@ -1078,8 +1091,11 @@
     updateSearchLimit();
     renderFilterBar();
     // 有筛选条件就按条件搜，全部取消就回到首页默认流
-    queueSearch();
+    // 快速连点多个标签时合并成一次搜索，避免中途取消把前一个标签丢掉
+    queueSearchSoon();
   }
+
+  const queueSearchSoon = debounce(() => queueSearch(), 160);
 
   // 只更新按钮的高亮状态，不重建 DOM（避免滚动位置跳动）
   function syncCatSelection() {
