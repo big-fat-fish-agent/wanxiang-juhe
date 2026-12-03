@@ -533,23 +533,37 @@
         }
       })
     );
-    // 某一站这一页没有新内容（P站按 offset 翻页时会因新图插入而错位），
-    // 自动再多要一页补上，保证每页三站都有东西
-    for (const job of fastJobs) {
-      if (!append || acc.added[job.key] > 0) continue;
-      if (signal && signal.aborted) break;
-      try {
-        const u = new URL(job.url, location.origin);
-        u.searchParams.set('page', String(Number(u.searchParams.get('page') || page) + 1));
-        const data = await api(u.pathname + u.search, { retries: 1, signal: AbortSignal.timeout(9000) });
-        const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
-        if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
-        const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
-        for (const p of fresh) acc.seen.add(p.uid);
-        acc.posts.push(...fresh);
-        acc.hasMore = acc.hasMore || Boolean(data.hasMore);
-      } catch {
-        /* 补不到就算了 */
+    // 某一站这一页内容太少（翻页错位 / 源站抽风），自动再补 1-2 页，
+    // 避免出现「几十张里清一色只有某站」
+    if (append) {
+      for (const job of fastJobs) {
+        for (let extra = 1; extra <= 2; extra += 1) {
+          if (signal && signal.aborted) break;
+          if ((acc.added[job.key] || 0) >= 10) break;
+          try {
+            const u = new URL(job.url, location.origin);
+            u.searchParams.set('page', String(Number(u.searchParams.get('page') || page) + extra));
+            // P站 用的是锚点（pbefore），补页时必须把锚点更新成「当前已加载的最小 id」，
+            // 否则服务端每次都返回同一批
+            if (job.key === 'pixiv') {
+              const ids = acc.posts
+                .filter((x) => x.source === 'pixiv')
+                .map((x) => Number(x.id) || 0)
+                .filter((n) => n > 0);
+              if (ids.length) u.searchParams.set('pbefore', String(Math.min(...ids)));
+            }
+            const data = await api(u.pathname + u.search, { retries: 1, signal: AbortSignal.timeout(9000) });
+            const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
+            if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
+            const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
+            for (const p of fresh) acc.seen.add(p.uid);
+            acc.posts.push(...fresh);
+            acc.added[job.key] = (acc.added[job.key] || 0) + fresh.length;
+            acc.hasMore = acc.hasMore || Boolean(data.hasMore);
+          } catch {
+            /* 补不到就算了 */
+          }
+        }
       }
     }
     paint();
