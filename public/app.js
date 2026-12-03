@@ -436,8 +436,7 @@
 
   /**
    * 分段加载：三站各发各的，谁先回来先把卡片塞进网格，不用等齐。
-   * G站先要 safebooru（快、全年龄），再补 gelbooru 本家（慢，回来多少补多少）。
-   * append=true 时是翻页：保留已有卡片，把新一批按段补在后面。
+     * append=true 时是翻页：保留已有卡片，把新一批按段补在后面。
    */
   async function stagedLoad(page, append = false, signal = null) {
     const base = searchParams(page);
@@ -454,8 +453,8 @@
     if (state.sources.has('pixiv')) jobs.push({ key: 'pixiv', label: 'P站', url: urlFor('pixiv') });
     if (state.sources.has('danbooru')) jobs.push({ key: 'danbooru', label: 'D站', url: urlFor('danbooru') });
     if (state.sources.has('gelbooru')) {
-      jobs.push({ key: 'gsafe', label: 'G站·全年龄', url: urlFor('gelbooru', 'safe') });
-      jobs.push({ key: 'gslow', label: 'G站·本家', url: urlFor('gelbooru', 'slow'), slow: true });
+      // 只走 gelbooru.com 本家，不再有 safebooru 那一段
+      jobs.push({ key: 'gslow', label: 'G站', url: urlFor('gelbooru', 'slow') });
     }
     const slowJobs = jobs.filter((j) => j.slow);
     const fastJobs = jobs.filter((j) => !j.slow);
@@ -514,7 +513,7 @@
             clearTimeout(timer);
             if (signal) signal.removeEventListener('abort', onAbort);
           }
-          const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
+          const srcKey = job.key === 'gslow' ? 'gelbooru' : job.key;
           if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
           const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
           for (const p of fresh) acc.seen.add(p.uid);
@@ -551,7 +550,7 @@
               if (ids.length) u.searchParams.set('pbefore', String(Math.min(...ids)));
             }
             const data = await api(u.pathname + u.search, { retries: 1, signal: AbortSignal.timeout(job.key === 'pixiv' ? 20000 : 9000) });
-            const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
+            const srcKey = job.key === 'gslow' ? 'gelbooru' : job.key;
             if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
             const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
             for (const p of fresh) acc.seen.add(p.uid);
