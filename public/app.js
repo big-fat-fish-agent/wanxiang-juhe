@@ -568,8 +568,14 @@
 
     const page = append ? state.page + 1 : 1;
     // 有缓存就先把图铺出来（点标签 / 取消标签几乎立刻有画面），再去后台刷新
-    const cached = !append ? cacheGet(page) : null;
-    if (cached) applyData(cached, { page, append: false, fromCache: true });
+    const cached = cacheGet(page);
+    // 翻页时如果预取过，直接用，不再等网络
+    if (cached && append) {
+      applyData(cached, { page, append: true, fromCache: true });
+      ensureSeriesInfo();
+      return;
+    }
+    if (cached && !append) applyData(cached, { page, append: false, fromCache: true });
 
     // 多个源 → 分段加载；翻页也一样分段（不然第 2 页的 G站 又只剩 safe）
     // AI 过滤时走合并请求：服务端会多翻几页专门找 AI 作品，分段反而拿不到
@@ -633,6 +639,16 @@
     }
     if (!append) ensureRows(5).then(() => ensureSeriesInfo());
     else ensureSeriesInfo();
+    // 后台预取下一页，用户点「加载下一页」时直接命中缓存
+    if (!append && state.hasMore) {
+      const nextPage = page + 1;
+      setTimeout(() => {
+        if (cacheGet(nextPage)) return;
+        api('/api/search?' + searchParams(nextPage), { retries: 0, signal: AbortSignal.timeout(30000) })
+          .then((d) => cachePut(nextPage, d))
+          .catch(() => {});
+      }, 1200);
+    }
     // 开着 AI 过滤但这一轮没凑够 100 张：自动继续翻页补
     if (state.aiFilter !== 'all' && !state.loading) fillAi();
   }
