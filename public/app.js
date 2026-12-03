@@ -2892,6 +2892,7 @@
       setKeyState('cfgDanKeyState', config.danbooru.apiKeySet);
       // P站 Cookie（可选兜底）
       const pixCk = $('#cfgPixCookie');
+    if ($('#cfgPixivMirror')) $('#cfgPixivMirror').checked = config.pixiv?.mirror === true;
       if (pixCk) {
         pixCk.value = '';
         pixCk.placeholder = config.pixiv.cookieSet
@@ -3046,6 +3047,8 @@
       const gelCkVal = $('#cfgGelCookie')?.value.trim();
       if (gelCkVal) patch.gelbooru.cookie = gelCkVal;
       const pixCkVal = $('#cfgPixCookie')?.value.trim();
+      patch.pixiv = patch.pixiv || {};
+      patch.pixiv.mirror = document.querySelector('#cfgPixivMirror')?.checked === true;
       if (pixCkVal) patch.pixiv.cookie = /^PHPSESSID=/.test(pixCkVal) ? pixCkVal : 'PHPSESSID=' + pixCkVal;
 
       const data = await api('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
