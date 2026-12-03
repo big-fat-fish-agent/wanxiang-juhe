@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261207i" />
+<link rel="stylesheet" href="/styles.css?v=20261207j" />
 </head>
 <body>
 <div class="app">
@@ -99,6 +99,7 @@
               <li>设置页「保存设置」移到「过滤」下面，并补上点击绑定（之前点了没反应）</li>
               <li>「关闭网页时自动清空」真正生效：保存后立即更新内存、启动就同步开关、关页用 keepalive 请求清缓存</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
+              <li>P站 范围改成全站连续翻页：最新按发布时间逐页往下（不再跳段/提前停），最热用当日排行榜 mode=day 翻页</li>
               <li>彻底去掉步进加载：首屏和翻页都三站一次请求，三站全回来才渲染（不会再看到单站刷屏）</li>
               <li>P站 偏移估计过头导致 0 张时，自动从第 0 页再扫一次</li>
               <li>网站内一键更新：设置 → 检查更新 → 「一键更新」，自动下载最新包、停服务、覆盖（保留 config.json）、重启，页面自动刷新</li>
@@ -757,6 +758,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261207i"></script>
+<script src="/app.js?v=20261207j"></script>
 </body>
 </html>
