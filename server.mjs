@@ -559,7 +559,7 @@ async function searchSource(source, opts) {
   const started = Date.now();
   let lastErr = null;
   // 分段请求（gmode）只试 2 次：翻页不该等 5×20 秒
-  const attempts = opts && opts.gmode ? 2 : SRC_ATTEMPTS;
+  const attempts = opts && opts.gmode ? 1 : SRC_ATTEMPTS;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await throttle(source);
     try {
@@ -1164,6 +1164,8 @@ const server = http.createServer(async (req, res) => {
       const sort = url.searchParams.get('sort') === 'popular' ? 'popular' : 'new';
   // P站 翻页锚点：客户端把当前已加载的最小作品 id 传上来，服务端只返回比它更早的
   const pbefore = String(url.searchParams.get('pbefore') || '').replace(/\D/g, '');
+  // P站 已加载数量：服务端从附近 offset 开始扫，避免每次都从第 0 页找起
+  const poff = Math.max(0, Number(String(url.searchParams.get('poff') || '').replace(/\D/g, '')) || 0);
       const rating = url.searchParams.get('rating') || 'all';
       // AI 作品过滤：all=默认全部 / hide=不显示 AI / only=只看 AI
       const aiMode = ['hide', 'only'].includes(url.searchParams.get('ai')) ? url.searchParams.get('ai') : 'all';
@@ -1287,7 +1289,7 @@ const server = http.createServer(async (req, res) => {
             // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
             const perLimit = conditions.length ? 60 : 20;
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
-            const r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '' });
+            const r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
             if (sort === 'popular' && source === 'gelbooru' && Array.isArray(r.posts) && r.posts.length) {
               r.posts = r.posts.slice().sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
