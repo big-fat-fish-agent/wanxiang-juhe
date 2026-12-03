@@ -717,7 +717,28 @@
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
         let data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(180000) });
-        const missing = [...state.sources].filter((k) => !((data.sources || {})[k] && Number((data.sources || {})[k].count) > 0));
+        let missing = [...state.sources].filter((k) => !((data.sources || {})[k] && Number((data.sources || {})[k].count) > 0));
+        // 原子请求里某个站没回来：单独补拉这个站（最多两轮），把结果并进这一页
+        for (let round = 0; append && missing.length && round < 2; round += 1) {
+          await new Promise((r) => setTimeout(r, 400));
+          for (const src of missing) {
+            try {
+              const p2 = searchParams(page);
+              p2.set('sources', src);
+              p2.set('nocache', '1');
+              const one = await api('/api/search?' + p2, { retries: 1, signal: AbortSignal.timeout(120000) });
+              const fresh = (one.posts || []).filter((x) => !(data.posts || []).some((y) => y.uid === x.uid));
+              if (fresh.length) {
+                data.posts = [...(data.posts || []), ...fresh];
+                data.sources = data.sources || {};
+                data.sources[src] = one.sources?.[src] || { ok: true, count: fresh.length };
+              }
+            } catch {
+              /* 补不到就继续下一轮 */
+            }
+          }
+          missing = [...state.sources].filter((k) => !((data.sources || {})[k] && Number((data.sources || {})[k].count) > 0));
+        }
         if (append && missing.length) {
           // 这一页只回来一个站：再要一次（换 nocache），仍不行就照实渲染
           const retryParams = searchParams(page);
