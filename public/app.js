@@ -353,6 +353,14 @@
             .join('')
         : `<span class="pill bad" title="${esc(failed.join('\n'))}">${failedList.length} 个源失败</span>`
       : '';
+    // 源没挂但降级了（例如 G站 太慢临时改用 safebooru）：用黄色药丸说清楚
+    const notePills = Object.entries(data.sources || {})
+      .filter(([, v]) => v.ok && v.note)
+      .map(
+        ([k, v]) =>
+          `<span class="pill warn" title="${esc(v.note)}">${esc(SRC[k]?.label || k)}：${esc(String(v.note).slice(0, 40))}${String(v.note).length > 40 ? '…' : ''}</span>`
+      )
+      .join('');
     const endMark = state.hasMore ? '' : ' · 已到底';
     // 同时满足的太少（或放宽模式下补了不少）：给个可点的说明
     const picked = filterTags().length;
@@ -363,7 +371,7 @@
       relaxPill = `<button class="pill warn" id="relaxBtn" title="同时满足这几个标签的只有 ${data.strictCount || 0} 张，点一下改成「满足任一标签」继续刷">只有 ${data.strictCount || 0} 张同时满足 · 点此放宽</button>`;
     }
     const cachedPill = fromCache ? '<span class="pill">缓存 · 正在刷新</span>' : '';
-    $('#statusline').innerHTML = `${cachedPill}${pills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
+    $('#statusline').innerHTML = `${cachedPill}${pills}${notePills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
     const rb = $('#relaxBtn');
     if (rb) {
       rb.addEventListener('click', () => {

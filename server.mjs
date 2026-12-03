@@ -736,6 +736,12 @@ const SEARCH_CACHE_TTL = 90 * 1000;
 const SEARCH_CACHE_MAX = 300;
 /* 项目库最新版本：成功缓存 6 小时，失败 30 分钟（别每次开页面都去打 GitHub） */
 const updateCache = new Map();
+
+/* 慢源熔断：某个源连续两次超时/超过 8 秒，就跳过它 5 分钟，别让整页跟着干等 */
+const sourceSlow = new Map(); // source -> { strikes, until }
+const SLOW_MS = 8000;
+const SLOW_TTL = 5 * 60 * 1000;
+const SLOW_STRIKES = 2;
 function searchCacheKey(sp) {
   return [...sp.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -1191,8 +1197,33 @@ const server = http.createServer(async (req, res) => {
             const perSourceLimit = conditions.length ? 100 : undefined;
             // 作者模式：G/D 站直接把作者名当标签拼进查询
             if (artist && source !== 'pixiv') useQ = [useQ, artist].filter(Boolean).join(' ');
+            // 这个源最近老超时：先跳过，别让整页等它（5 分钟后自动恢复）
+            const slow = sourceSlow.get(source);
+            if (slow && slow.until > Date.now()) {
+              return {
+                source,
+                ok: false,
+                posts: [],
+                ms: 0,
+                hasMore: false,
+                skipped: true,
+                error: '',
+                hint: '',
+                note: '响应太慢，已暂时跳过（5 分钟后自动重试）',
+              };
+            }
             const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
+            // 记录健康度：连续两次慢/失败就先跳过它，快回来就恢复正常
+            const took = Number(r.ms) || 0;
+            if (r.ok && took <= 3000) {
+              sourceSlow.delete(source);
+            } else if (!r.ok || took > SLOW_MS) {
+              const cur = sourceSlow.get(source) || { strikes: 0, until: 0 };
+              cur.strikes += 1;
+              if (cur.strikes >= SLOW_STRIKES) cur.until = Date.now() + SLOW_TTL;
+              sourceSlow.set(source, cur);
+            }
             return r;
           })
         );
