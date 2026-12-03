@@ -3346,12 +3346,35 @@
     const clBox = $('#changelog');
     const clPop = $('#changelogPop');
     if (clBox && clPop) {
-      const showCl = () => { clPop.hidden = false; };
+      // 侧栏有 zoom，弹层留在里面会被卡片区盖住：挂到 body 上再用 position:fixed 定位
+      document.body.appendChild(clPop);
+      const showCl = () => {
+        const r = clBox.getBoundingClientRect();
+        clPop.hidden = false;
+        const w = clPop.offsetWidth || 300;
+        const h = clPop.offsetHeight || 280;
+        let left = r.right + 10;
+        if (left + w > window.innerWidth - 8) left = Math.max(8, r.left - w - 10);
+        let top = r.top - 8;
+        if (top + h > window.innerHeight - 8) top = Math.max(8, window.innerHeight - h - 8);
+        clPop.style.left = left + 'px';
+        clPop.style.top = top + 'px';
+      };
       const hideCl = () => { clPop.hidden = true; };
+      // 弹层挂在 body 上，鼠标从按钮挪到弹层会穿过缝隙：延迟隐藏，进弹层就取消
+      let hideTimer = 0;
+      const scheduleHide = () => {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(hideCl, 200);
+      };
       clBox.addEventListener('mouseenter', showCl);
-      clBox.addEventListener('mouseleave', hideCl);
+      clBox.addEventListener('mouseleave', scheduleHide);
       clBox.addEventListener('focusin', showCl);
-      clBox.addEventListener('focusout', hideCl);
+      clBox.addEventListener('focusout', scheduleHide);
+      clPop.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+      clPop.addEventListener('mouseleave', hideCl);
+      window.addEventListener('resize', hideCl);
+      window.addEventListener('scroll', hideCl, true);
     }
     // 详情里点作者名 → 关掉详情，进「同作者」结果（作者主页走独立的「作者主页」按钮）
     $('#detailMeta').addEventListener('click', (e) => {
