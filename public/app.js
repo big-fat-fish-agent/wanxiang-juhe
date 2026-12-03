@@ -593,6 +593,8 @@
     }
     if (!append) ensureRows(5).then(() => ensureSeriesInfo());
     else ensureSeriesInfo();
+    // 开着 AI 过滤但这一轮没凑够 100 张：自动继续翻页补
+    if (state.aiFilter !== 'all' && !state.loading) fillAi();
   }
   /** 到底了就说清楚：没结果 / 就这么多 / 放宽后也就这些 */
   function updateGridEnd() {
@@ -1434,6 +1436,61 @@
     if (state.aiFilter === 'only') return isAiPost(p);
     if (state.aiFilter === 'hide') return !isAiPost(p);
     return true;
+  }
+
+  /** 刷新状态栏里的 AI 过滤信息 */
+  function updateAiStatus(done = false) {
+    if (state.aiFilter === 'all') return;
+    const shown = state.posts.filter(aiPass).length;
+    const label = state.aiFilter === 'only' ? '只看 AI' : '不显示 AI';
+    const el = $('#statusline');
+    if (!el) return;
+    const tail = done
+      ? state.hasMore
+        ? '（还可继续下滑加载）'
+        : `（已到底，共 ${shown} 张）`
+      : '（正在继续加载…）';
+    if (shown === 0 && !state.hasMore) {
+      el.innerHTML = `<span class="pill">AI：${esc(label)}</span><span>当前条件下没有匹配的卡片，换个关键词 / 标签，或切回「默认」试试</span>`;
+      return;
+    }
+    el.innerHTML =
+      `<span class="pill">AI：${esc(label)}</span>` +
+      `<span>显示 ${shown} / ${state.posts.length} 张${tail}</span>`;
+  }
+
+  /** 开了 AI 过滤但当前卡片不够 100 张：自动往后翻页补，直到够数或翻到底 */
+  async function fillAi(min = 100) {
+    if (state.aiFilter === 'all') return;
+    let guard = 0;
+    updateAiStatus(false);
+    while (guard < 10 && state.hasMore && !state.loading) {
+      if (state.posts.filter(aiPass).length >= min) break;
+      guard += 1;
+      const nextPage = state.page + 1;
+      let data;
+      try {
+        data = await api('/api/search?' + searchParams(nextPage), {
+          retries: 1,
+          signal: AbortSignal.timeout(30000),
+        });
+      } catch {
+        break;
+      }
+      const seen = new Set(state.posts.map((p) => p.uid));
+      const fresh = (data.posts || []).filter((p) => !seen.has(p.uid));
+      state.page = nextPage;
+      state.hasMore = Boolean(data.hasMore);
+      if (fresh.length) {
+        state.posts = mixPosts(state.posts.concat(fresh));
+        renderCards($('#grid'), state.posts);
+        $('#loadMoreBtn').hidden = !state.hasMore;
+        updateGridEnd();
+      }
+      updateAiStatus(false);
+      if (!data.hasMore) break;
+    }
+    updateAiStatus(true);
   }
 
   /** 按当前排序在每个源内部排好，再轮流交错，保证后续加载进来的卡片也落在正确位置 */
@@ -3159,6 +3216,7 @@
         return;
       }
       await doSearch();
+      if (state.aiFilter !== 'all') await fillAi();
       toast('已刷新');
     } catch (err) {
       toast('刷新失败：' + err.message);
@@ -3435,10 +3493,12 @@
       state.aiFilter = b.dataset.ai;
       $$('#aiSwitch button').forEach((x) => x.classList.toggle('on', x === b));
       renderCards($('#grid'), state.posts);
-      const shown = state.posts.filter(aiPass).length;
-      const label = state.aiFilter === 'only' ? '只看 AI' : state.aiFilter === 'hide' ? '不显示 AI' : '默认（全部）';
-      const el = $('#statusline');
-      if (el) el.innerHTML = `<span class="pill">AI：${esc(label)}</span><span>显示 ${shown} / ${state.posts.length} 张（可继续下滑加载更多）</span>`;
+      if (state.aiFilter === 'all') {
+        const el = $('#statusline');
+        if (el) el.innerHTML = `<span class="pill">共 ${state.posts.length} 张 · 第 ${state.page} 页</span>`;
+      } else {
+        fillAi();
+      }
     });
     // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
     const clBox = $('#changelog');
