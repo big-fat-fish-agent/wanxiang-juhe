@@ -96,6 +96,7 @@
               <li>热门改各站 HOT：P站当日榜 / D站 order:rank / G站评分≥50</li>
               <li>自动刷新默认 1 分钟，右侧齿轮可选 60 / 120 / 300 / 600 秒</li>
               <li>「最新」排序下，自动刷新出的新图直接插到卡片最前面</li>
+              <li>设置页「保存设置」移到「过滤」下面，改完顺手就能点</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
               <li>修复 P站 翻页重复：`/v1/illust/new` 不认 offset，第 2 页起改用当日榜，翻页能看到新的 P站 作品</li>
               <li>标签分类写入本地缓存：刷新页面、切回标签页、取消标签后都不会消失</li>
@@ -485,6 +486,11 @@
               </label>
               <p class="hint">只放大侧栏、顶栏、设置页和弹窗这些界面元素；作品卡片里的字保持原大小，不跟着变。</p>
             </fieldset>
+
+            <div class="settings-actions inline">
+              <button class="btn primary" id="saveSettings">保存设置</button>
+              <span class="hint">改完这里记得点一下，保存后立即生效</span>
+            </div>
           </div>
         </div>
 
@@ -492,7 +498,6 @@
           <a class="hint github-link" href="https://github.com/big-fat-fish-agent/wanxiang-juhe" target="_blank" rel="noopener noreferrer" title="源码仓库：欢迎提 issue / PR">GitHub 仓库 ↗</a>
           <button class="btn ghost" id="checkUpdateBtn" title="去 GitHub 看看有没有新版本">检查更新</button>
           <span class="hint" id="buildStamp" style="margin-right:auto"></span>
-          <button class="btn primary" id="saveSettings">保存设置</button>
           <button class="btn" id="syncTags">重新同步 AItag 词库</button>
         </div>
       </div>
@@ -726,6 +731,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261204q"></script>
+<script src="/app.js?v=20261204r"></script>
 </body>
 </html>
