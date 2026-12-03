@@ -82,7 +82,36 @@
     </button>
 
     <div class="side-foot">
-      <span id="tagIndexInfo">词库加载中…</span>
+      <div class="changelog" id="changelog">
+        <button type="button" class="changelog-btn" id="changelogBtn" title="悬停查看最近三个版本的更新">更新说明</button>
+        <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.2</b>
+            <ul>
+              <li>分段加载：三站谁先回来谁先上图，不用等齐</li>
+              <li>G站先出 safebooru（全年龄），再慢慢补 gelbooru 本家</li>
+              <li>全部加载完提示「完全加载完成」</li>
+              <li>侧栏这里加了更新说明（就是你现在看到的）</li>
+            </ul>
+          </div>
+          <div class="cl-ver">
+            <b>1.0.1</b>
+            <ul>
+              <li>点标签 / 取消标签优先吃缓存（10 分钟），回主页约 10ms</li>
+              <li>侧栏「项目库」有新版会亮绿标，点开是覆盖更新步骤</li>
+              <li>G站变慢时不再拖累整页，自动切 safebooru</li>
+            </ul>
+          </div>
+          <div class="cl-ver">
+            <b>1.0.0</b>
+            <ul>
+              <li>第一个正式版：P站 / G站 / D站 聚合搜索、标签分类、AItag 词库</li>
+              <li>作者模式、图片反推、魔法解析、收藏夹、提示词工作台</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <span id="tagIndexInfo" hidden></span>
     </div>
   </aside>
 
@@ -658,6 +687,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261203d"></script>
+<script src="/app.js?v=20261203i"></script>
 </body>
 </html>

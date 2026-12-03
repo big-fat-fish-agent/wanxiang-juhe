@@ -1034,7 +1034,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.1', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.2', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
@@ -1197,9 +1197,11 @@ const server = http.createServer(async (req, res) => {
             const perSourceLimit = conditions.length ? 100 : undefined;
             // 作者模式：G/D 站直接把作者名当标签拼进查询
             if (artist && source !== 'pixiv') useQ = [useQ, artist].filter(Boolean).join(' ');
+            const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
             // 这个源最近老超时：先跳过，别让整页等它（5 分钟后自动恢复）
+            // 分段加载显式点名要 gelbooru 本家（gmode=slow）时不拦
             const slow = sourceSlow.get(source);
-            if (slow && slow.until > Date.now()) {
+            if (!gmode && slow && slow.until > Date.now()) {
               return {
                 source,
                 ok: false,
@@ -1212,10 +1214,11 @@ const server = http.createServer(async (req, res) => {
                 note: '响应太慢，已暂时跳过（5 分钟后自动重试）',
               };
             }
-            const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId });
+            const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId, gmode });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
             // 记录健康度：连续两次慢/失败就先跳过它，快回来就恢复正常
             const took = Number(r.ms) || 0;
+            if (gmode) { sourceSlow.delete(source); return r; }
             if (r.ok && took <= 3000) {
               sourceSlow.delete(source);
             } else if (!r.ok || took > SLOW_MS) {

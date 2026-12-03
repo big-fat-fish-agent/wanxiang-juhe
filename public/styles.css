@@ -1294,3 +1294,21 @@ a.nav-item.nav-link:hover { color: var(--accent-dark); }
 .update-steps { margin: 14px 0; padding-left: 20px; color: var(--text-2); font-size: 13px; line-height: 1.8; }
 .update-steps b { color: var(--text); }
 .update-actions { display: flex; gap: 10px; margin-top: 16px; }
+/* 分段加载的状态药丸 */
+.statusline .pill.good { color: #15803d; border-color: #bfe6cd; background: #eefaf2; }
+
+/* 侧栏「更新说明」：悬停弹出最近三个版本 */
+.changelog { position: relative; }
+.changelog-btn {
+  width: 100%; text-align: left; border: 0; background: transparent; cursor: pointer;
+  color: var(--muted); font: inherit; font-size: 11px; padding: 2px 0;
+}
+.changelog-btn:hover, .changelog-btn:focus-visible { color: var(--accent-dark); text-decoration: underline; }
+.changelog-pop {
+  position: absolute; bottom: calc(100% + 6px); left: 0; width: 300px; max-height: 58vh; overflow: auto;
+  background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
+  padding: 12px 14px; z-index: 50;
+}
+.changelog-pop .cl-ver + .cl-ver { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
+.changelog-pop .cl-ver b { color: var(--accent-dark); font-size: 12.5px; }
+.changelog-pop .cl-ver ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); font-size: 12px; line-height: 1.65; }

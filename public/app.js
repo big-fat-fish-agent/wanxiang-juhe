@@ -90,7 +90,7 @@
       /Failed to fetch|NetworkError|Load failed|network|fetch failed/i.test(String(err.message || '')));
 
   async function api(path, opts = {}) {
-    const tries = opts.retries ?? 4;
+    const tries = Math.max(1, opts.retries ?? 4); // 传 0 也要至少试一次，否则 lastErr 是 undefined
     let lastErr;
     for (let i = 0; i < tries; i += 1) {
       try {
@@ -412,6 +412,85 @@
     }
   }
 
+  /**
+   * 分段加载：三站各发各的，谁先回来先把卡片塞进网格，不用等齐。
+   * G站先要 safebooru（快、全年龄），再补 gelbooru 本家（慢，回来多少补多少）。
+   */
+  async function stagedLoad(page) {
+    const base = searchParams(page);
+    // 每段都只查一个源：searchParams 里本来就带 sources，必须覆盖而不是追加
+    const urlFor = (src, gmode) => {
+      const p = new URLSearchParams(base.toString());
+      p.set('sources', src);
+      if (gmode) p.set('gmode', gmode);
+      else p.delete('gmode');
+      return '/api/search?' + p.toString();
+    };
+    const jobs = [];
+    if (state.sources.has('pixiv')) jobs.push({ key: 'pixiv', label: 'P站', url: urlFor('pixiv') });
+    if (state.sources.has('danbooru')) jobs.push({ key: 'danbooru', label: 'D站', url: urlFor('danbooru') });
+    if (state.sources.has('gelbooru')) {
+      jobs.push({ key: 'gsafe', label: 'G站·全年龄', url: urlFor('gelbooru', 'safe') });
+      jobs.push({ key: 'gslow', label: 'G站·本家', url: urlFor('gelbooru', 'slow'), slow: true });
+    }
+    const acc = { posts: [], seen: new Set(), sources: {}, errors: [], done: 0, need: jobs.length, hasMore: false, finished: {} };
+    const startedAt = Date.now();
+    const paint = () => {
+      state.posts = acc.posts;
+      state.hasMore = acc.hasMore;
+      renderCards($('#grid'), state.posts);
+      $('#empty').hidden = state.posts.length > 0;
+      $('#loadMoreBtn').hidden = !state.hasMore;
+      updateGridEnd();
+      renderFilterBar();
+      const all = acc.done >= acc.need;
+      const steps = jobs
+        .map((j) => `<span class="pill${acc.finished[j.key] ? ' good' : ''}">${esc(j.label)}${acc.finished[j.key] ? ' ✓' : ' …'}</span>`)
+        .join('');
+      const errPills = acc.errors
+        .map((e) => `<span class="pill bad" title="${esc(e.text)}">${esc(e.label)}：${esc(String(e.text).slice(0, 30))}</span>`)
+        .join('');
+      $('#statusline').innerHTML =
+        `${all ? '<span class="pill good">完全加载完成</span>' : '<span class="pill">分段加载中</span>'}${steps}${errPills}` +
+        `<span>共 ${state.posts.length} 张 · 第 1 页 · ${Date.now() - startedAt}ms${all && !state.hasMore ? ' · 已到底' : ''}</span>`;
+    };
+    paint();
+    await Promise.all(
+      jobs.map(async (job) => {
+        try {
+          const data = await api(job.url, {
+            retries: 0,
+            signal: AbortSignal.timeout(job.slow ? 45000 : 25000),
+          });
+          const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
+          if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
+          const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
+          for (const p of fresh) acc.seen.add(p.uid);
+          acc.posts.push(...fresh);
+          acc.hasMore = acc.hasMore || Boolean(data.hasMore);
+        } catch (err) {
+          acc.errors.push({ label: job.label, text: err.message || '失败' });
+        } finally {
+          acc.done += 1;
+          acc.finished[job.key] = true;
+          paint();
+        }
+      })
+    );
+    cachePut(page, {
+      posts: acc.posts,
+      page: 1,
+      hasMore: acc.hasMore,
+      sources: acc.sources,
+      took: Date.now() - startedAt,
+      relaxed: false,
+      strictCount: 0,
+      staged: true,
+    });
+    if (acc.posts.length) renderQuickTags(!state.q);
+    window.__stageInfo = { posts: acc.posts.length, done: acc.done, need: acc.need, errors: acc.errors, finished: acc.finished, hasMore: acc.hasMore };
+  }
+
   async function doSearch({ append = false } = {}) {
     // 搜索条件变了（关键词或筛选）就强制回到第 1 页，避免把新条件的结果接在旧结果后面
     const qNow = effectiveQuery();
@@ -426,6 +505,8 @@
     const cached = !append ? cacheGet(page) : null;
     if (cached) applyData(cached, { page, append: false, fromCache: true });
 
+    // 第一页、没放宽、多个源 → 分段加载；翻页/放宽仍走一次请求
+    const staged = !append && !state.relaxAny && state.sources.size > 1;
     state.loading = true;
     // 卡死保护：万一请求一直不回来，别让界面无限转圈
     const watchdog = setTimeout(() => {
@@ -437,15 +518,22 @@
     }, 100000);
     const beforeCards = cardCount();
     if (!append) state.fillBudget = 0;
-    // 没有缓存可以铺的时候给个「搜索中」，免得点了标签像没反应
-    if (!append && !cached) $('#statusline').innerHTML = '<span class="pill">搜索中…</span>';
+    if (!append && !cached) {
+      $('#statusline').innerHTML = staged
+        ? '<span class="pill">分段加载中…</span>'
+        : '<span class="pill">搜索中…</span>';
+    }
     $('#loadMoreBtn').disabled = true;
 
     try {
-      // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
-      const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
-      if (!append) cachePut(page, data);
-      applyData(data, { page, append, fromCache: false, beforeCards });
+      if (staged) {
+        await stagedLoad(page);
+      } else {
+        // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
+        const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
+        if (!append) cachePut(page, data);
+        applyData(data, { page, append, fromCache: false, beforeCards });
+      }
     } catch (err) {
       const msg = err.network ? `${err.message}` : `搜索失败：${err.message}`;
       const hint = err.hint ? `<span class="pill">${esc(err.hint)}</span>` : '';
@@ -3254,6 +3342,17 @@
     $('#updateClose')?.addEventListener('click', () => ($('#updateMask').hidden = true));
     $('#updateMask')?.addEventListener('click', (e) => { if (e.target.id === 'updateMask') $('#updateMask').hidden = true; });
     $('#checkUpdateBtn')?.addEventListener('click', () => checkRepoUpdate({ manual: true }));
+    // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
+    const clBox = $('#changelog');
+    const clPop = $('#changelogPop');
+    if (clBox && clPop) {
+      const showCl = () => { clPop.hidden = false; };
+      const hideCl = () => { clPop.hidden = true; };
+      clBox.addEventListener('mouseenter', showCl);
+      clBox.addEventListener('mouseleave', hideCl);
+      clBox.addEventListener('focusin', showCl);
+      clBox.addEventListener('focusout', hideCl);
+    }
     // 详情里点作者名 → 关掉详情，进「同作者」结果（作者主页走独立的「作者主页」按钮）
     $('#detailMeta').addEventListener('click', (e) => {
       const b = e.target.closest('.meta-author');
