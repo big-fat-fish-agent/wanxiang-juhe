@@ -1048,6 +1048,7 @@ const server = http.createServer(async (req, res) => {
           latest: String(rel.tag_name || '').replace(/^v/i, ''),
           name: rel.name || '',
           url: rel.html_url || 'https://github.com/big-fat-fish-agent/wanxiang-juhe/releases',
+          download: rel.assets?.[0]?.browser_download_url || '',
           publishedAt: rel.published_at || '',
         };
       } catch (e) {

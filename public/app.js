@@ -46,6 +46,7 @@
     q: '',
     author: null, // {name, id}：作者模式
     authorPrevQ: '', // 进作者模式前搜索框里的词，退出时还原
+    updateInfo: null, // 项目库最新版本 { latest, local, download, url }
     page: 1,
     sort: 'new',
     rating: 'all',
@@ -3240,6 +3241,11 @@
     });
 
     $('#modalClose').addEventListener('click', closeModal);
+    // 更新提示：点绿色胶囊弹覆盖更新说明；设置里也能手动查
+    $('#repoUpdateBadge')?.addEventListener('click', (e) => { e.preventDefault(); e.stopPropagation(); openUpdateDialog(); });
+    $('#updateClose')?.addEventListener('click', () => ($('#updateMask').hidden = true));
+    $('#updateMask')?.addEventListener('click', (e) => { if (e.target.id === 'updateMask') $('#updateMask').hidden = true; });
+    $('#checkUpdateBtn')?.addEventListener('click', () => checkRepoUpdate({ manual: true }));
     // 详情里点作者名 → 关掉详情，进「同作者」结果（作者主页走独立的「作者主页」按钮）
     $('#detailMeta').addEventListener('click', (e) => {
       const b = e.target.closest('.meta-author');
@@ -3506,24 +3512,55 @@
     return 0;
   }
 
-  /** 项目库有新版本时，在侧栏「项目库」右边亮一个绿色小提示 */
-  async function checkRepoUpdate() {
+  /** 项目库有新版本时，在侧栏「项目库」右边亮一个绿色小提示，点开是覆盖更新说明 */
+  function openUpdateDialog() {
+    const info = state.updateInfo;
+    if (!info) return;
+    const verEl = $('#updateVer');
+    if (verEl) verEl.textContent = info.latest;
+    const curEl = $('#updateCur');
+    if (curEl) curEl.textContent = `当前 ${info.local} → 最新 ${info.latest}`;
+    const dl = $('#updateDownload');
+    if (dl) dl.href = info.download || info.url || 'https://github.com/big-fat-fish-agent/wanxiang-juhe/releases';
+    const rp = $('#updateRepo');
+    if (rp) rp.href = info.url || 'https://github.com/big-fat-fish-agent/wanxiang-juhe';
+    const mask = $('#updateMask');
+    if (mask) mask.hidden = false;
+  }
+
+  async function checkRepoUpdate({ manual = false } = {}) {
     const badge = $('#repoUpdateBadge');
-    if (!badge) return;
     try {
       const [ver, up] = await Promise.all([api('/api/version'), api('/api/update-check')]);
-      if (!up || !up.ok || !up.latest) return;
-      const local = String(ver?.build || '');
-      if (!local || cmpVer(up.latest, local) <= 0) return;
-      badge.hidden = false;
-      badge.textContent = '有更新 ' + up.latest;
-      const link = badge.closest('.nav-item');
-      if (link) {
-        link.title = `项目库有新版本 ${up.latest}（当前 ${local}）：点开仓库下载`;
-        link.dataset.tip = link.title;
+      if (!up || !up.ok || !up.latest) {
+        if (manual) toast('检查更新失败：' + (up?.error || '网络或代理不通'));
+        return;
       }
-    } catch {
+      const local = String(ver?.build || '');
+      state.updateInfo = {
+        latest: up.latest,
+        local,
+        download: up.download || '',
+        url: up.url || 'https://github.com/big-fat-fish-agent/wanxiang-juhe',
+      };
+      if (!local || cmpVer(up.latest, local) <= 0) {
+        if (badge) badge.hidden = true;
+        if (manual) toast('已是最新版 ' + (local || up.latest));
+        return;
+      }
+      if (badge) {
+        badge.hidden = false;
+        badge.textContent = '有更新 ' + up.latest;
+        const link = badge.closest('.nav-item');
+        if (link) {
+          link.title = `项目库有新版本 ${up.latest}（当前 ${local}）：点开看覆盖更新步骤`;
+          link.dataset.tip = link.title;
+        }
+      }
+      if (manual) openUpdateDialog();
+    } catch (err) {
       /* 没网 / 代理不通就算了，不打扰用户 */
+      if (manual) toast('检查更新失败：' + err.message);
     }
   }
 
