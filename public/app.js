@@ -858,10 +858,22 @@
     if (!box) return;
     // 标签分类常驻：不再跟搜索词/加载状态挂钩，开页就渲染
     if (!catCache) {
+      // 先用上次存下来的分类顶上，避免刷新/切回来时分类整块消失
       try {
-        catCache = await api('/api/tag-categories');
+        const saved = JSON.parse(localStorage.getItem('wx_catgroups') || 'null');
+        if (saved?.groups?.length) catCache = saved;
+      } catch { /* 忽略坏缓存 */ }
+      try {
+        const fresh = await api('/api/tag-categories', { retries: 2 });
+        if (fresh?.groups?.length) {
+          catCache = fresh;
+          try { localStorage.setItem('wx_catgroups', JSON.stringify(fresh)); } catch { /* 容量满了就算了 */ }
+        } else if (!catCache) {
+          catCache = { groups: [] };
+        }
       } catch {
-        catCache = { groups: [] };
+        // 请求失败不要用空数据覆盖已有分类
+        if (!catCache) catCache = { groups: [] };
       }
       await loadCustomTags();
       await loadPixivTags();
@@ -3198,16 +3210,23 @@
 
   /* ------------------------------------------------------------ 新作品自动刷新 */
 
-  const AUTO_REFRESH_MS = 180000; // 3 分钟
+  const AUTO_REFRESH_MS = 60000; // 1 分钟
 
   function syncAutoRefreshUI() {
     const btn = $('#autoRefreshBtn');
     if (!btn) return;
     btn.classList.toggle('on', Boolean(state.autoRefresh));
     btn.title = state.autoRefresh
-      ? '每 3 分钟自动检查有没有新作品，点一下关掉'
-      : '自动刷新已关闭，点一下开启（每 3 分钟）';
+      ? '每 1 分钟自动检查有没有新作品，点一下关掉'
+      : '自动刷新已关闭，点一下开启（每 1 分钟）';
   }
+
+  // 从别的标签页切回来时，分类区如果空了就补渲染一次
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    const box = $('#homeTagCats');
+    if (!box || box.hidden || !box.querySelector('.cat-row')) renderHomeCats(true);
+  });
 
   function startAutoRefresh() {
     clearInterval(state.refreshTimer);
@@ -3220,7 +3239,7 @@
     state.autoRefresh = Boolean(on);
     localStorage.setItem('wx_autorefresh', state.autoRefresh ? '1' : '0');
     startAutoRefresh();
-    if (!quiet) toast(state.autoRefresh ? '自动刷新已开启：每 3 分钟检查一次' : '自动刷新已关闭');
+    if (!quiet) toast(state.autoRefresh ? '自动刷新已开启：每 1 分钟检查一次' : '自动刷新已关闭');
   }
 
   function showNewPill(count) {
