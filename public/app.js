@@ -393,6 +393,7 @@
       const why = Object.values(data.sources || {}).map((v) => v.error || v.note).filter(Boolean)[0] || '';
       toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
     }
+    if (state.aiFilter !== 'all') state.posts = state.posts.filter(aiPass);
     renderCards($('#grid'), state.posts);
     $('#empty').hidden = state.posts.length > 0;
     // 选了多个分类标签却没结果：提示是"条件太严"，不是"没连上"
@@ -457,7 +458,7 @@
     const paint = (initial = false) => {
       state.page = page;
       acc.posts = mixPosts(acc.posts);
-      state.posts = acc.posts;
+      state.posts = state.aiFilter === 'all' ? acc.posts : acc.posts.filter(aiPass);
       state.hasMore = acc.hasMore;
       // 第一帧别把旧卡片清空：等第一个源回来再换，避免白屏一闪
       if (!initial) renderCards($('#grid'), state.posts);
@@ -1430,7 +1431,7 @@
   function isAiPost(p) {
     if (!p) return false;
     if (p.ai || p.extra?.isAI || p.extra?.ai) return true;
-    return (p.tags || []).some((t) => /^(ai[-_ ]?(generated|assisted|art)|generated[-_ ]?by[-_ ]?ai)$/i.test(String(t.name || t.en || '')));
+    return (p.tags || []).some((t) => /^(ai|ai[-_ ]?(generated|assisted|art|illustration)|generated[-_ ]?by[-_ ]?ai|生成ai|aiイラスト)$/i.test(String(t.name || t.en || '')));
   }
   /** 三联开关：hide=不显示 AI / all=默认 / only=只看 AI */
   function aiPass(p) {
@@ -3482,9 +3483,12 @@
       if (next === state.aiFilter) return;
       state.aiFilter = next;
       $$('#aiSwitch button').forEach((x) => x.classList.toggle('on', x === b));
-      // 先把现有卡片按新条件筛一遍（立刻生效），再让服务端按「最新/热门」重新搜一轮
+      // 先把现有卡片按新条件物理删一遍（state 和 DOM 都删），再让服务端按「最新/热门」重新搜一轮
+      if (next !== 'all') state.posts = state.posts.filter(aiPass);
       renderCards($('#grid'), state.posts);
       $('#empty').hidden = state.posts.length > 0;
+      $('#loadMoreBtn').hidden = !state.hasMore;
+      updateGridEnd();
       queueSearch();
     });
     // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
