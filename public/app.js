@@ -2006,7 +2006,8 @@
     input.value = '';
     input.focus();
     pickTab = tab === 'pixiv' ? 'pixiv' : 'index';
-    $$('.pk-tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === pickTab));
+    const title = $('#pkTitle');
+    if (title) title.textContent = pickTab === 'pixiv' ? 'P站词库（只搜 P站 标签）' : '标签词库（只搜 G/D 站标签）';
     input.placeholder =
       pickTab === 'pixiv' ? '搜 P站 标签，例如：初音ミク / 女の子' : '搜中文或英文名，例如：猫耳 / cat_ears';
     if (pickTab === 'pixiv') pickSearchPixiv('');

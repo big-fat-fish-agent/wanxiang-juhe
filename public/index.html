@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261207p" />
+<link rel="stylesheet" href="/styles.css?v=20261207q" />
 </head>
 <body>
 <div class="app">
@@ -99,6 +99,8 @@
               <li>设置页「保存设置」移到「过滤」下面，并补上点击绑定（之前点了没反应）</li>
               <li>「关闭网页时自动清空」真正生效：保存后立即更新内存、启动就同步开关、关页用 keepalive 请求清缓存</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
+              <li>「添加自定标签」弹窗去掉两个分类页签：从「词库」进来只搜词库标签，从「P站」进来只搜 P站标签</li>
+              <li>配置保存前自动备份 config.json.bak，并防止空列表覆盖已有自定标签</li>
               <li>排序改成「页优先、页内按时间」：新加载的一页一定接在下面，不会把新卡片插到上面看不到；页内仍然是三站交错</li>
               <li>G站 改为只走 safebooru（免 Key、仅全年龄），R18 交给 P站 / D站</li>
               <li>状态栏恢复成绿色「加载完成」/ 红色「加载失败」</li>
@@ -650,10 +652,7 @@
   <div class="modal tagpick">
     <button class="modal-close" id="tagPickClose">×</button>
     <div class="tp-head">
-      <div class="pk-tabs" id="pkTabs">
-        <button class="pk-tab on" data-tab="index">标签词库</button>
-        <button class="pk-tab" data-tab="pixiv">P站词库</button>
-      </div>
+      <div class="pk-title" id="pkTitle">标签词库</div>
       <input id="tagPickInput" type="search" autocomplete="off" spellcheck="false" placeholder="搜中文或英文名，例如：猫耳 / cat_ears" />
     </div>
     <div class="tp-list" id="tagPickList"><p class="side-empty">输入关键词，或直接看热门标签</p></div>
@@ -764,6 +763,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261207p"></script>
+<script src="/app.js?v=20261207q"></script>
 </body>
 </html>

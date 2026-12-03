@@ -681,7 +681,12 @@ function normalizeCustomTags() {
     dirty = true;
   }
 
-  if (dirty) saveConfig({ customTags: lib, pixivTags: pix });
+  // 旧数据是空的、算出来也是空的就什么都不写；只有真的变了才保存，避免误清空
+  const libChanged = JSON.stringify(lib) !== JSON.stringify(raw.map((x) => (typeof x === 'string' ? { cn: '', en: x.toLowerCase() } : { cn: x.cn || '', en: String(x.en || '').toLowerCase() })));
+  const pixChanged = JSON.stringify(pix) !== JSON.stringify(pixRaw.map((x) => (typeof x === 'string' ? { cn: '', tag: x } : { cn: x.cn || '', tag: x.tag })));
+  if (dirty && (libChanged || pixChanged) && !(lib.length === 0 && raw.length > 0) && !(pix.length === 0 && pixRaw.length > 0)) {
+    saveConfig({ customTags: lib, pixivTags: pix });
+  }
   return { lib, pix };
 }
 
