@@ -354,7 +354,7 @@
         .catch(() => {})
         .finally(() => {
           prefetchBusy.delete(pg);
-          step();
+          setTimeout(step, 400);
         });
     };
     step();
@@ -716,7 +716,21 @@
         await stagedLoad(page, append, searchSignal);
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
-        const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(180000) });
+        let data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(180000) });
+        const missing = [...state.sources].filter((k) => !((data.sources || {})[k] && Number((data.sources || {})[k].count) > 0));
+        if (append && missing.length) {
+          // 这一页只回来一个站：再要一次（换 nocache），仍不行就照实渲染
+          const retryParams = searchParams(page);
+          retryParams.set('nocache', '1');
+          retryParams.set('retry', '1');
+          try {
+            const again = await api('/api/search?' + retryParams, { retries: 1, signal: AbortSignal.timeout(180000) });
+            if (![...state.sources].some((k) => !((again.sources || {})[k] && Number((again.sources || {})[k].count) > 0))) data = again;
+            else toast('这一页缺了 ' + missing.map((k) => (k === 'pixiv' ? 'P站' : k === 'danbooru' ? 'D站' : 'G站')).join('/') + '（多半是源站限流），已重试一次', 4500);
+          } catch {
+            /* 保持原结果 */
+          }
+        }
         cachePut(page, data);
         applyData(data, { page, append, fromCache: false, beforeCards });
       }
@@ -749,8 +763,8 @@
     }
     if (!append) ensureRows(5).then(() => ensureSeriesInfo());
     else ensureSeriesInfo();
-    // 后台被动预取后续 5 页，用户点「加载下一页」时直接命中缓存
-    prefetchAhead(page + 1, page + 5);
+    // 后台被动预取：首屏后预取 5 页；翻页后只补 2 页（避免和用户的下一次翻页抢带宽/触发限流）
+    setTimeout(() => prefetchAhead(page + 1, page + (append ? 2 : 5)), append ? 600 : 300);
     // 开着 AI 过滤但这一轮没凑够 100 张：自动继续翻页补
     if (state.aiFilter !== 'all' && !state.loading) fillAi();
   }
