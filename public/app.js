@@ -415,8 +415,9 @@
   /**
    * 分段加载：三站各发各的，谁先回来先把卡片塞进网格，不用等齐。
    * G站先要 safebooru（快、全年龄），再补 gelbooru 本家（慢，回来多少补多少）。
+   * append=true 时是翻页：保留已有卡片，把新一批按段补在后面。
    */
-  async function stagedLoad(page) {
+  async function stagedLoad(page, append = false) {
     const base = searchParams(page);
     // 每段都只查一个源：searchParams 里本来就带 sources，必须覆盖而不是追加
     const urlFor = (src, gmode) => {
@@ -433,9 +434,21 @@
       jobs.push({ key: 'gsafe', label: 'G站·全年龄', url: urlFor('gelbooru', 'safe') });
       jobs.push({ key: 'gslow', label: 'G站·本家', url: urlFor('gelbooru', 'slow'), slow: true });
     }
-    const acc = { posts: [], seen: new Set(), sources: {}, errors: [], done: 0, need: jobs.length, hasMore: false, finished: {} };
+    const acc = {
+      base: append ? state.posts.slice() : [],
+      seen: new Set(append ? state.posts.map((p) => p.uid) : []),
+      posts: [],
+      sources: {},
+      errors: [],
+      done: 0,
+      need: jobs.length,
+      hasMore: false,
+      finished: {},
+    };
+    acc.posts = acc.base.slice();
     const startedAt = Date.now();
     const paint = () => {
+      state.page = page;
       state.posts = acc.posts;
       state.hasMore = acc.hasMore;
       renderCards($('#grid'), state.posts);
@@ -443,6 +456,7 @@
       $('#loadMoreBtn').hidden = !state.hasMore;
       updateGridEnd();
       renderFilterBar();
+      renderHomeCats(true);
       const all = acc.done >= acc.need;
       const steps = jobs
         .map((j) => `<span class="pill${acc.finished[j.key] ? ' good' : ''}">${esc(j.label)}${acc.finished[j.key] ? ' ✓' : ' …'}</span>`)
@@ -452,14 +466,14 @@
         .join('');
       $('#statusline').innerHTML =
         `${all ? '<span class="pill good">完全加载完成</span>' : '<span class="pill">分段加载中</span>'}${steps}${errPills}` +
-        `<span>共 ${state.posts.length} 张 · 第 1 页 · ${Date.now() - startedAt}ms${all && !state.hasMore ? ' · 已到底' : ''}</span>`;
+        `<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${Date.now() - startedAt}ms${all && !state.hasMore ? ' · 已到底' : ''}</span>`;
     };
     paint();
     await Promise.all(
       jobs.map(async (job) => {
         try {
           const data = await api(job.url, {
-            retries: 0,
+            retries: 1,
             signal: AbortSignal.timeout(job.slow ? 45000 : 25000),
           });
           const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
@@ -469,7 +483,7 @@
           acc.posts.push(...fresh);
           acc.hasMore = acc.hasMore || Boolean(data.hasMore);
         } catch (err) {
-          acc.errors.push({ label: job.label, text: err.message || '失败' });
+          acc.errors.push({ label: job.label, text: (err && err.message) || '失败' });
         } finally {
           acc.done += 1;
           acc.finished[job.key] = true;
@@ -479,7 +493,7 @@
     );
     cachePut(page, {
       posts: acc.posts,
-      page: 1,
+      page,
       hasMore: acc.hasMore,
       sources: acc.sources,
       took: Date.now() - startedAt,
@@ -488,7 +502,7 @@
       staged: true,
     });
     if (acc.posts.length) renderQuickTags(!state.q);
-    window.__stageInfo = { posts: acc.posts.length, done: acc.done, need: acc.need, errors: acc.errors, finished: acc.finished, hasMore: acc.hasMore };
+    window.__stageInfo = { page, append, posts: acc.posts.length, done: acc.done, need: acc.need, errors: acc.errors, finished: acc.finished, hasMore: acc.hasMore };
   }
 
   async function doSearch({ append = false } = {}) {
@@ -505,8 +519,8 @@
     const cached = !append ? cacheGet(page) : null;
     if (cached) applyData(cached, { page, append: false, fromCache: true });
 
-    // 第一页、没放宽、多个源 → 分段加载；翻页/放宽仍走一次请求
-    const staged = !append && !state.relaxAny && state.sources.size > 1;
+    // 多个源 → 分段加载；翻页也一样分段（不然第 2 页的 G站 又只剩 safe）
+    const staged = !state.relaxAny && state.sources.size > 1;
     state.loading = true;
     // 卡死保护：万一请求一直不回来，别让界面无限转圈
     const watchdog = setTimeout(() => {
@@ -527,7 +541,7 @@
 
     try {
       if (staged) {
-        await stagedLoad(page);
+        await stagedLoad(page, append);
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
         const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
@@ -759,12 +773,10 @@
     if (sel.length !== next.length) queueSearch();
   }
 
-  async function renderHomeCats(show) {
+  async function renderHomeCats() {
     const box = $('#homeTagCats');
-    if (!show && !filterTags().length) {
-      box.hidden = true;
-      return;
-    }
+    if (!box) return;
+    // 标签分类常驻：不再跟搜索词/加载状态挂钩，开页就渲染
     if (!catCache) {
       try {
         catCache = await api('/api/tag-categories');
@@ -3706,6 +3718,8 @@
     renderRecent();
     await loadFavorites();
     refreshStatus();
+    // 标签分类常驻：不等搜索结果，开页就先渲染出来
+    renderHomeCats(true);
     const params = new URLSearchParams(location.search);
     if (params.get('q')) {
       state.q = params.get('q');
