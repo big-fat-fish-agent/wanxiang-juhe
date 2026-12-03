@@ -530,7 +530,9 @@ async function searchSource(source, opts) {
   const conf = getConfig();
   const started = Date.now();
   let lastErr = null;
-  for (let attempt = 1; attempt <= SRC_ATTEMPTS; attempt += 1) {
+  // 分段请求（gmode）只试 2 次：翻页不该等 5×20 秒
+  const attempts = opts && opts.gmode ? 2 : SRC_ATTEMPTS;
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
     await throttle(source);
     try {
       const out = await withTryTimeout(
@@ -556,7 +558,7 @@ async function searchSource(source, opts) {
     ok: false,
     ms: Date.now() - started,
     attempts: SRC_ATTEMPTS,
-    error: `连接失败（已重试 ${SRC_ATTEMPTS} 次）`,
+    error: `连接失败（已重试 ${attempts} 次）`,
     hint: lastErr && lastErr.timeout ? '每次等 20 秒仍没连上，检查代理/网络后再试' : (lastErr && lastErr.hint) || '检查代理或网络',
     posts: [],
   };
