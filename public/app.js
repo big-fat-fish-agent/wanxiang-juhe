@@ -450,12 +450,19 @@
       relaxPill = `<button class="pill warn" id="relaxBtn" title="同时满足这几个标签的只有 ${data.strictCount || 0} 张，点一下改成「满足任一标签」继续刷">只有 ${data.strictCount || 0} 张同时满足 · 点此放宽</button>`;
     }
     const cachedPill = fromCache ? '<span class="pill">缓存 · 正在刷新</span>' : '';
+    const SRC_NAME = { pixiv: 'P站', danbooru: 'D站', gelbooru: 'G站' };
     const perSrc = ['pixiv', 'danbooru', 'gelbooru']
       .filter((k) => state.sources.has(k))
       .map((k) => {
+        const info = (data.sources || {})[k] || {};
         const n = (data.posts || []).filter((x) => x.source === k).length;
-        const tag = k === 'pixiv' ? 'P' : k === 'danbooru' ? 'D' : 'G';
-        return `<span class="pill ${n ? '' : 'bad'}" title="这一页 ${tag} 站返回 ${n} 张">${tag}${n}</span>`;
+        const ok = info.ok !== false && n > 0;
+        const limited = /限流|safebooru/.test(String(info.note || ''));
+        const mark = ok ? '✓' : '✗';
+        const cls = ok ? (limited ? 'warn' : '') : 'bad';
+        const why = info.error ? `：${info.error}` : info.note ? `：${info.note}` : '';
+        const tip = `${SRC_NAME[k]} 这一页 ${ok ? '成功' : '失败'}，返回 ${n} 张${why}`;
+        return `<span class="pill ${cls}" title="${esc(tip)}">${SRC_NAME[k]} ${mark} ${n}</span>`;
       })
       .join('');
     $('#statusline').innerHTML = `${cachedPill}${perSrc}${pills}${notePills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
