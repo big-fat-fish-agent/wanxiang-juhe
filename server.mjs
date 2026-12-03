@@ -386,7 +386,7 @@ const IMG_HOSTS = [
 ];
 
 /* 图片代理并发上限：别一次向上游开太多连接，否则每张都变慢 */
-const IMG_FETCH_MAX = 12;
+const IMG_FETCH_MAX = 24;
 let imgFetching = 0;
 const imgQueue = [];
 function imgSlot() {
@@ -432,30 +432,54 @@ async function proxyImage(req, res, target, srcHint) {
     return res.end(data);
   }
 
+  // 三站图床各自独立（无法统一），这里按「该站最快的域名」抓，失败再换备用域名
+  const mirrorOf = (u) => {
+    const out = [];
+    const h = u.hostname;
+    if (h.endsWith('pximg.net')) out.push(new URL(u.href.replace(h, 'i.pixiv.re')));
+    if (h === 'cdn.donmai.us') out.push(new URL(u.href.replace(h, 'static1.donmai.us')));
+    if (/^img\d\.gelbooru\.com$/.test(h)) {
+      for (const n of [1, 2, 3, 4]) {
+        const m = `img${n}.gelbooru.com`;
+        if (m !== h) out.push(new URL(u.href.replace(h, m)));
+      }
+    }
+    if (h === 'safebooru.org' || h.endsWith('.safebooru.org')) out.push(new URL(u.href.replace(h, 'img4.gelbooru.com')));
+    return out;
+  };
+
   try {
     const conf = getConfig();
     const isDonmai = url.hostname.endsWith('donmai.us');
-  const release = await imgSlot();
-  let upstream;
-  try {
-    upstream = await fetchRaw(target, {
-      timeout: 30000,
-      maxBytes: 40 * 1024 * 1024,
-      retries: 0,
-      headers: {
-        Referer: rule.referer,
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        ...(url.hostname.endsWith('pximg.net') && conf.pixiv.cookie ? { Cookie: conf.pixiv.cookie } : {}),
-        ...(isDonmai && conf.danbooru.cookie ? { Cookie: conf.danbooru.cookie } : {}),
-        ...(isDonmai && conf.danbooru.userAgent ? { 'User-Agent': conf.danbooru.userAgent } : {}),
-      },
-    });
-  } finally {
-    release();
-  }
-  if (upstream.status >= 400) {
-      return sendError(res, upstream.status, `图片源返回 ${upstream.status}`);
+    const candidates = [url, ...mirrorOf(url)];
+    let upstream = null;
+    let lastErr = null;
+    for (const cand of candidates) {
+      const release = await imgSlot();
+      try {
+        upstream = await fetchRaw(cand.href, {
+          timeout: 20000,
+          maxBytes: 40 * 1024 * 1024,
+          retries: 0,
+          headers: {
+            Referer: IMG_HOSTS.find((r) => r.test.test(cand.hostname))?.referer || rule.referer,
+            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+            ...(cand.hostname.endsWith('pximg.net') && conf.pixiv.cookie ? { Cookie: conf.pixiv.cookie } : {}),
+            ...(isDonmai && conf.danbooru.cookie ? { Cookie: conf.danbooru.cookie } : {}),
+            ...(isDonmai && conf.danbooru.userAgent ? { 'User-Agent': conf.danbooru.userAgent } : {}),
+          },
+        });
+      } catch (e) {
+        lastErr = e;
+        upstream = null;
+      } finally {
+        release();
+      }
+      if (upstream && upstream.status < 400) break;
+      if (upstream && upstream.status >= 400) lastErr = new Error(`图片源返回 ${upstream.status}`);
+      upstream = null;
     }
+    if (!upstream) throw lastErr || new Error('图床全部失败');
     const type = String(upstream.headers.get('content-type') || 'image/jpeg').split(';')[0];
     const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : type.includes('gif') ? 'gif' : 'jpg';
     fs.writeFileSync(path.join(IMG_DIR, `${hash}.${ext}`), upstream.buffer);
