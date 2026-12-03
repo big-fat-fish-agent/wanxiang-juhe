@@ -99,6 +99,7 @@
               <li>设置页「保存设置」移到「过滤」下面，并补上点击绑定（之前点了没反应）</li>
               <li>「关闭网页时自动清空」真正生效：保存后立即更新内存、启动就同步开关、关页用 keepalive 请求清缓存</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
+              <li>顶栏显示「服务端构建 · 前端资源版本」，两边不一致说明前端没更新；状态栏显示这一页各站张数（P/D/G），缺站一眼看出</li>
               <li>翻页时若某一站没回来，会再单独补拉该站最多两轮并并进这一页，绝不静默只显示单站</li>
               <li>G站 软限流自动兜底：gelbooru 返回 200+null 时自动切 safebooru（同引擎，冷却 120 秒后自动回 gelbooru），状态栏会标注「限流，临时用 safebooru」</li>
               <li>P站 图床可选第三方镜像：设置里新增「图片走 i.pixiv.re」开关（实测比官方 pximg 慢，仅在 pximg 被限流时用）</li>
@@ -176,6 +177,7 @@
       </div>
       <p class="search-hint">搜索框直接输入 <code>@作者名</code> 回车 = 只看这个作者的作品；也可以点卡片右上角的「同作者」</p>
       <div class="toolbar">
+        <span id="buildTag" class="pill" style="margin-right:6px" title="前端构建号；与服务端不一致说明没更新到最新包"></span>
         <span class="auto-refresh-wrap">
           <button class="btn ghost small auto-refresh-btn on" id="autoRefreshBtn" title="每 1 分钟自动检查有没有新作品，点一下关掉"><i class="dot"></i>自动刷新</button>
           <button class="icon-btn gear-btn" id="refreshGearBtn" title="设置自动刷新间隔" aria-haspopup="true" aria-expanded="false">
