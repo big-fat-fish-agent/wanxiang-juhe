@@ -1,8 +1,10 @@
-﻿# 万象聚合 一键更新（覆盖安装修复版）
+﻿param([switch]$Quiet)
+# 万象聚合 一键更新（覆盖安装修复版）
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repo = 'big-fat-fish-agent/wanxiang-juhe'
 
+if ($Quiet) { Start-Sleep -Milliseconds 1200 }
 Write-Host "== 万象聚合 更新 ==" -ForegroundColor Cyan
 Write-Host "目录: $here"
 
@@ -72,6 +74,11 @@ $nowVer = [regex]::Match((Get-Content (Join-Path $here 'public\index.html') -Raw
 Write-Host "本机前端版本: $nowVer"
 if ($newVer -and $nowVer -ne $newVer) { Write-Host "警告：版本不一致，可能被占用" -ForegroundColor Red }
 
+# 清掉嵌套残留（老包可能带进来）
+foreach ($bad in @('public\public','lib\lib','tools\tools')) {
+  $bp = Join-Path $here $bad
+  if (Test-Path $bp) { Remove-Item $bp -Recurse -Force }
+}
 if (Test-Path (Join-Path $here 'waker.mjs')) {
   Start-Process -FilePath 'node' -ArgumentList 'waker.mjs' -WorkingDirectory $here -WindowStyle Hidden
 } else {
@@ -84,4 +91,4 @@ try {
 } catch { Write-Host "服务还没起来，稍等刷新页面" -ForegroundColor Yellow }
 Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 Write-Host "更新完成，浏览器按 Ctrl+F5 刷新" -ForegroundColor Cyan
-if (-not $env:WX_NO_PAUSE) { Read-Host "按回车关闭" }
+if (-not $Quiet -and -not $env:WX_NO_PAUSE) { Read-Host "按回车关闭" }

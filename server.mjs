@@ -1169,6 +1169,24 @@ const server = http.createServer(async (req, res) => {
       return sendJSON(res, 200, data);
     }
 
+    /* 一键更新：由服务端拉起 update.ps1（它会停服务→覆盖→重启），页面轮询版本后自动刷新 */
+    if (pathname === '/api/update-apply' && req.method === 'POST') {
+      if (process.platform !== 'win32') return sendError(res, 400, '一键更新目前只支持 Windows');
+      const script = path.join(ROOT, 'update.ps1');
+      if (!fs.existsSync(script)) return sendError(res, 400, '找不到 update.ps1（请用最新分发包）');
+      try {
+        const child = spawn(
+          'powershell.exe',
+          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Quiet'],
+          { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true }
+        );
+        child.unref();
+        return sendJSON(res, 200, { ok: true, started: true, note: '更新进程已启动，稍后自动重启' });
+      } catch (e) {
+        return sendError(res, 500, '启动更新失败：' + e.message);
+      }
+    }
+
     if (pathname === '/api/status' && req.method === 'GET') {
       const conf = getConfig();
       const probes = await Promise.all(

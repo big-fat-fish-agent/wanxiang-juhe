@@ -3734,6 +3734,7 @@
     $('#updateClose')?.addEventListener('click', () => ($('#updateMask').hidden = true));
     $('#updateMask')?.addEventListener('click', (e) => { if (e.target.id === 'updateMask') $('#updateMask').hidden = true; });
     $('#checkUpdateBtn')?.addEventListener('click', () => checkRepoUpdate({ manual: true }));
+  $('#updateApply')?.addEventListener('click', () => runOneClickUpdate());
     // 自动刷新开关 / 手动刷新 / 「有新作品」胶囊：之前漏了绑定，点了没反应
     $('#autoRefreshBtn')?.addEventListener('click', () => setAutoRefresh(!state.autoRefresh));
 
@@ -4125,6 +4126,64 @@
     if (rp) rp.href = info.url || 'https://github.com/big-fat-fish-agent/wanxiang-juhe';
     const mask = $('#updateMask');
     if (mask) mask.hidden = false;
+  }
+
+  /** 一键更新：调服务端跑 update.ps1，页面轮询到新版本后自动刷新 */
+  async function runOneClickUpdate() {
+    const btn = $('#updateApply');
+    const st = $('#updateStatus');
+    const setSt = (t, bad) => {
+      if (!st) return;
+      st.hidden = false;
+      st.textContent = t;
+      st.style.color = bad ? '#e5484d' : '';
+    };
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '正在更新…';
+    }
+    setSt('正在让服务端下载最新包并覆盖，约 10–30 秒，别关页面…');
+    const before = (await api('/api/version').catch(() => ({}))).build || '';
+    try {
+      const r = await api('/api/update-apply', { method: 'POST', timeout: 60000 });
+      if (!r?.ok) throw new Error(r?.error || '服务端拒绝了更新请求');
+    } catch (err) {
+      setSt('更新启动失败：' + err.message, true);
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '一键更新（自动下载并重启）';
+      }
+      return;
+    }
+    let tries = 0;
+    let sawDown = false;
+    const timer = setInterval(async () => {
+      tries += 1;
+      try {
+        const v = await api('/api/version', { timeout: 6000 });
+        if (!v?.build) throw new Error('空响应');
+        if (!sawDown && v.build && v.build === before && tries < 4) {
+          setSt('服务正在重启…');
+          return;
+        }
+        const html = await fetch('/', { cache: 'no-store' }).then((x) => x.text());
+        const ver = (html.match(/app\.js\?v=([0-9a-zA-Z]+)/) || [])[1] || '';
+        setSt('更新完成（' + (ver || v.build) + '），正在刷新页面…');
+        clearInterval(timer);
+        setTimeout(() => location.replace('/?t=' + Date.now()), 800);
+      } catch {
+        sawDown = true;
+        setSt('服务正在重启…');
+      }
+      if (tries > 60) {
+        clearInterval(timer);
+        setSt('等太久了：可能没装上，请手动双击「一键更新.bat」', true);
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = '一键更新（自动下载并重启）';
+        }
+      }
+    }, 2000);
   }
 
   async function checkRepoUpdate({ manual = false } = {}) {
