@@ -1538,11 +1538,8 @@
 
   /** 按当前排序排整份列表：最新看发布时间，最热看收藏/热度；后到的源直接插回它该在的位置 */
   function cmpPosts(a, b) {
-    if (state.sort === 'popular') {
-      const d = (b.favorites || b.score || 0) - (a.favorites || a.score || 0);
-      if (d) return d;
-      return tsOf(b) - tsOf(a);
-    }
+    // 最热：顺序由服务端给（P站当日榜 / D站 order:rank / G站按评分），前端不再重排
+    if (state.sort === 'popular') return 0;
     return tsOf(b) - tsOf(a);
   }
   function tsOf(p) {
