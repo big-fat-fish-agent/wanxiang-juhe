@@ -1284,8 +1284,8 @@ const server = http.createServer(async (req, res) => {
             if (sort === 'popular' && source === 'gelbooru') {
               useQ = [useQ, 'score:>=50'].filter(Boolean).join(' ');
             }
-            // G站一页给 24 张就够：体量和 P/D 拉平，避免整屏都是 G站
-            const perLimit = source === 'gelbooru' ? 24 : perSourceLimit;
+            // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
+            const perLimit = conditions.length ? 60 : 20;
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
             const r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '' });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
