@@ -268,6 +268,14 @@
       artistId: state.author?.id || '',
       ai: state.aiFilter === 'all' ? '' : state.aiFilter,
     });
+    // P站 翻页锚点：带上当前已加载的最小 P站 作品 id，服务端只给比它更早的
+    if (page > 1) {
+      const ids = state.posts
+        .filter((p) => p.source === 'pixiv')
+        .map((p) => Number(p.id) || 0)
+        .filter((n) => n > 0);
+      if (ids.length) params.set('pbefore', String(Math.min(...ids)));
+    }
   }
 
   /** 退回首页默认流：清掉关键词与翻页状态，重新拉一次默认内容 */
@@ -455,6 +463,7 @@
     const fastJobs = jobs.filter((j) => !j.slow);
     const acc = {
       slowPending: slowJobs.length,
+      added: {},
       base: append ? state.posts.slice() : [],
       seen: new Set(append ? state.posts.map((p) => p.uid) : []),
       posts: [],
@@ -512,6 +521,7 @@
           const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
           for (const p of fresh) acc.seen.add(p.uid);
           acc.posts.push(...fresh);
+          acc.added[job.key] = fresh.length;
           acc.hasMore = acc.hasMore || Boolean(data.hasMore);
         } catch (err) {
           // 主动取消（切了开关/标签）不算错误
@@ -523,6 +533,27 @@
         }
       })
     );
+    // 某一站这一页没有新内容（P站按 offset 翻页时会因新图插入而错位），
+    // 自动再多要一页补上，保证每页三站都有东西
+    for (const job of fastJobs) {
+      if (!append || acc.added[job.key] > 0) continue;
+      if (signal && signal.aborted) break;
+      try {
+        const u = new URL(job.url, location.origin);
+        u.searchParams.set('page', String(Number(u.searchParams.get('page') || page) + 1));
+        const data = await api(u.pathname + u.search, { retries: 1, signal: AbortSignal.timeout(9000) });
+        const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
+        if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
+        const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
+        for (const p of fresh) acc.seen.add(p.uid);
+        acc.posts.push(...fresh);
+        acc.hasMore = acc.hasMore || Boolean(data.hasMore);
+      } catch {
+        /* 补不到就算了 */
+      }
+    }
+    paint();
+
     // 慢任务（G站本家）后台继续：先把「加载下一页」按钮放开，回来了再插进正确位置
     slowJobs.forEach((job) => {
       const ctrl = new AbortController();
