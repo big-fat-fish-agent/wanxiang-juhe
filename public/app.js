@@ -537,7 +537,8 @@
     if (cached) applyData(cached, { page, append: false, fromCache: true });
 
     // 多个源 → 分段加载；翻页也一样分段（不然第 2 页的 G站 又只剩 safe）
-    const staged = !state.relaxAny && state.sources.size > 1;
+    // AI 过滤时走合并请求：服务端会多翻几页专门找 AI 作品，分段反而拿不到
+    const staged = state.aiFilter === 'all' && !state.relaxAny && state.sources.size > 1;
     // 新一轮搜索开始：给这一轮一个可中止的信号，切开关/改标签时能立刻停掉旧请求
     state.searchAbort = new AbortController();
     const searchSignal = state.searchAbort.signal;
@@ -3477,10 +3478,14 @@
     $('#aiSwitch')?.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-ai]');
       if (!b) return;
-      state.aiFilter = b.dataset.ai;
+      const next = b.dataset.ai;
+      if (next === state.aiFilter) return;
+      state.aiFilter = next;
       $$('#aiSwitch button').forEach((x) => x.classList.toggle('on', x === b));
+      // 先把现有卡片按新条件筛一遍（立刻生效），再让服务端按「最新/热门」重新搜一轮
       renderCards($('#grid'), state.posts);
-      if (state.aiFilter !== 'all') fillAi();
+      $('#empty').hidden = state.posts.length > 0;
+      queueSearch();
     });
     // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
     const clBox = $('#changelog');
