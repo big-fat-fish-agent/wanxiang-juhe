@@ -393,6 +393,7 @@
       const why = Object.values(data.sources || {}).map((v) => v.error || v.note).filter(Boolean)[0] || '';
       toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
     }
+    state.posts = sortPostsAll(state.posts);
     if (state.aiFilter !== 'all') state.posts = state.posts.filter(aiPass);
     renderCards($('#grid'), state.posts);
     $('#empty').hidden = state.posts.length > 0;
@@ -457,7 +458,7 @@
     const startedAt = Date.now();
     const paint = (initial = false) => {
       state.page = page;
-      acc.posts = mixPosts(acc.posts);
+      acc.posts = sortPostsAll(acc.posts);
       state.posts = state.aiFilter === 'all' ? acc.posts : acc.posts.filter(aiPass);
       state.hasMore = acc.hasMore;
       // 第一帧别把旧卡片清空：等第一个源回来再换，避免白屏一闪
@@ -1462,7 +1463,7 @@
       state.page = nextPage;
       state.hasMore = Boolean(data.hasMore);
       if (fresh.length) {
-        state.posts = mixPosts(state.posts.concat(fresh));
+        state.posts = sortPostsAll(state.posts.concat(fresh));
         renderCards($('#grid'), state.posts);
         $('#loadMoreBtn').hidden = !state.hasMore;
         updateGridEnd();
@@ -1482,33 +1483,22 @@
     }
   }
 
-  /** 按当前排序在每个源内部排好，再轮流交错，保证后续加载进来的卡片也落在正确位置 */
+  /** 按当前排序排整份列表：最新看发布时间，最热看收藏/热度；后到的源直接插回它该在的位置 */
   function cmpPosts(a, b) {
-    if (state.sort === 'popular') return (b.favorites || b.score || 0) - (a.favorites || a.score || 0);
-    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+    if (state.sort === 'popular') {
+      const d = (b.favorites || b.score || 0) - (a.favorites || a.score || 0);
+      if (d) return d;
+      return tsOf(b) - tsOf(a);
+    }
+    return tsOf(b) - tsOf(a);
   }
-  function mixPosts(posts) {
-    const buckets = new Map();
-    for (const p of posts) {
-      if (!buckets.has(p.source)) buckets.set(p.source, []);
-      buckets.get(p.source).push(p);
-    }
-    for (const arr of buckets.values()) arr.sort(cmpPosts);
-    const arrs = [...buckets.values()];
-    const out = [];
-    let i = 0;
-    let alive = true;
-    while (alive) {
-      alive = false;
-      for (const a of arrs) {
-        if (i < a.length) {
-          out.push(a[i]);
-          alive = true;
-        }
-      }
-      i += 1;
-    }
-    return out;
+  function tsOf(p) {
+    if (typeof p.ts === 'number') return p.ts;
+    const t = Date.parse(p.createdAt || '');
+    return Number.isFinite(t) ? t : 0;
+  }
+  function sortPostsAll(posts) {
+    return posts.slice().sort(cmpPosts);
   }
 
   function renderCards(container, posts, opts = {}) {
