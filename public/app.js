@@ -1438,32 +1438,10 @@
     return true;
   }
 
-  /** 刷新状态栏里的 AI 过滤信息 */
-  function updateAiStatus(done = false) {
-    if (state.aiFilter === 'all') return;
-    const shown = state.posts.filter(aiPass).length;
-    const label = state.aiFilter === 'only' ? '只看 AI' : '不显示 AI';
-    const el = $('#statusline');
-    if (!el) return;
-    const tail = done
-      ? state.hasMore
-        ? '（还可继续下滑加载）'
-        : `（已到底，共 ${shown} 张）`
-      : '（正在继续加载…）';
-    if (shown === 0 && !state.hasMore) {
-      el.innerHTML = `<span class="pill">AI：${esc(label)}</span><span>当前条件下没有匹配的卡片，换个关键词 / 标签，或切回「默认」试试</span>`;
-      return;
-    }
-    el.innerHTML =
-      `<span class="pill">AI：${esc(label)}</span>` +
-      `<span>显示 ${shown} / ${state.posts.length} 张${tail}</span>`;
-  }
-
   /** 开了 AI 过滤但当前卡片不够 100 张：自动往后翻页补，直到够数或翻到底 */
   async function fillAi(min = 100) {
     if (state.aiFilter === 'all') return;
     let guard = 0;
-    updateAiStatus(false);
     while (guard < 10 && state.hasMore && !state.loading) {
       if (state.posts.filter(aiPass).length >= min) break;
       guard += 1;
@@ -1487,10 +1465,19 @@
         $('#loadMoreBtn').hidden = !state.hasMore;
         updateGridEnd();
       }
-      updateAiStatus(false);
-      if (!data.hasMore) break;
+        if (!data.hasMore) break;
     }
-    updateAiStatus(true);
+    // 一张都没匹配上：在空状态区说清楚（不用 AI 提示去顶状态栏）
+    if (state.posts.filter(aiPass).length === 0 && !state.hasMore) {
+      const em = $('#empty');
+      if (em) {
+        em.hidden = false;
+        em.innerHTML =
+          state.aiFilter === 'only'
+            ? '<b>当前条件下没有 AI 作品</b><span>换个关键词 / 标签，或点「默认」看全部作品</span>'
+            : '<b>当前条件下没有可显示的作品</b><span>作品全被判成 AI 了，点「默认」或「只看 AI」看看</span>';
+      }
+    }
   }
 
   /** 按当前排序在每个源内部排好，再轮流交错，保证后续加载进来的卡片也落在正确位置 */
@@ -3493,12 +3480,7 @@
       state.aiFilter = b.dataset.ai;
       $$('#aiSwitch button').forEach((x) => x.classList.toggle('on', x === b));
       renderCards($('#grid'), state.posts);
-      if (state.aiFilter === 'all') {
-        const el = $('#statusline');
-        if (el) el.innerHTML = `<span class="pill">共 ${state.posts.length} 张 · 第 ${state.page} 页</span>`;
-      } else {
-        fillAi();
-      }
+      if (state.aiFilter !== 'all') fillAi();
     });
     // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
     const clBox = $('#changelog');
