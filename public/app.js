@@ -482,7 +482,7 @@
       toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
     }
     state.posts = sortPostsAll(state.posts);
-    if (state.aiFilter !== 'all') state.posts = state.posts.filter(aiPass);
+    // AI 过滤已在服务端完成（ai=hide/only），前端不再二次筛，避免把服务端筛好的 AI 图又丢掉
     renderCards($('#grid'), state.posts);
     $('#empty').hidden = state.posts.length > 0;
     // 选了多个分类标签却没结果：提示是"条件太严"，不是"没连上"
@@ -550,7 +550,7 @@
     const paint = (initial = false) => {
       state.page = page;
       acc.posts = sortPostsAll(acc.posts);
-      state.posts = state.aiFilter === 'all' ? acc.posts : acc.posts.filter(aiPass);
+      state.posts = acc.posts;
       state.hasMore = acc.hasMore;
       // 第一帧别把旧卡片清空：等第一个源回来再换，避免白屏一闪
       if (!initial) renderCards($('#grid'), state.posts);

@@ -1339,12 +1339,39 @@ const server = http.createServer(async (req, res) => {
               useQ = [useQ, 'score:>=50'].filter(Boolean).join(' ');
             }
             // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
-            const perLimit = conditions.length ? 60 : 20;
+            const perLimit = aiMode === 'only' && source !== 'pixiv' ? 100 : conditions.length ? 60 : 20;
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
+            const aiTagName = source === 'pixiv' ? 'AI' : source === 'danbooru' ? 'ai-generated' : 'ai_generated';
+            const aiTagAdded = aiMode === 'only' && useQ.split(' ').includes(aiTagName);
             let r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
+            // 只看 AI：D/G 站把 ai 标签拼进查询有时会查空（标签别名不同），退回普通查询再按 AI 标记筛
+            if (aiTagAdded && !r.posts.length) {
+              const qNoAi = useQ.split(' ').filter((t) => t && t !== aiTagName).join(' ');
+              try {
+                const alt = await searchSource(source, { q: qNoAi, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
+                if (alt.posts.length) r = alt;
+              } catch {
+                /* 保持原结果 */
+              }
+            }
             if (!r.posts.length && source !== 'gelbooru') {
               await new Promise((z) => setTimeout(z, 300));
               r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
+            }
+            // 只看 AI：D/G 站标签别名不统一——先按 AI 标签查，查不到就退回普通查询后按标签匹配
+            if (aiMode === 'only' && source !== 'pixiv' && !r.posts.length) {
+              const qNoAi = useQ.split(' ').filter((t) => t && t !== aiTagName).join(' ');
+              try {
+                const wide = await searchSource(source, { q: qNoAi, page, sort, limit: 60, artist, artistId, gmode });
+                const aiOnly = (wide.posts || []).filter(isAiPost);
+                if (aiOnly.length) r = { ...wide, posts: aiOnly.slice(0, 20) };
+              } catch {
+                /* 保持原结果 */
+              }
+            }
+            if (aiMode === 'only') {
+              // P/G 已经用 AI 标签查出来了，直接截断；D 站的标签别名不稳，再按标记筛一遍
+              r.posts = source === 'danbooru' ? (r.posts || []).filter(isAiPost).slice(0, 20) : (r.posts || []).slice(0, 20);
             }
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
             if (sort === 'popular' && source === 'gelbooru' && Array.isArray(r.posts) && r.posts.length) {
