@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261207m" />
+<link rel="stylesheet" href="/styles.css?v=20261207n" />
 </head>
 <body>
 <div class="app">
@@ -99,6 +99,7 @@
               <li>设置页「保存设置」移到「过滤」下面，并补上点击绑定（之前点了没反应）</li>
               <li>「关闭网页时自动清空」真正生效：保存后立即更新内存、启动就同步开关、关页用 keepalive 请求清缓存</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
+              <li>翻页按「真正新增」判断：某站这一页回来但全是已加载过的（去重后 0 张），自动往后多要几页这个站，P站 不会再整页消失</li>
               <li>「只看 AI」翻页不再卡住：服务端按站处理（P/G 直接用 AI 标签查，D 站查不到就退回普通查询再按标签筛），前端不再二次过滤把结果丢掉</li>
               <li>状态栏改成「P站 ✓ 20 / D站 ✓ 20 / G站 ⚠ 20」这种：一眼看出每站这页成功没、多少张，鼠标悬停看原因</li>
               <li>P站 范围改成全站连续翻页：最新按发布时间逐页往下（不再跳段/提前停），最热用当日排行榜 mode=day 翻页</li>
@@ -760,6 +761,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261207m"></script>
+<script src="/app.js?v=20261207n"></script>
 </body>
 </html>

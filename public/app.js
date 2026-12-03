@@ -767,6 +767,34 @@
             /* 保持原结果 */
           }
         }
+        // 翻页时按「真正新增」判断：某站虽然回来了 20 张但全是已加载过的（去重后 0 张），
+        // 就继续往后多要几页这个站，保证这一页它真有点新东西
+        if (append) {
+          const have = new Set(state.posts.map((x) => x.uid));
+          for (const src of state.sources) {
+            let fresh = (data.posts || []).filter((x) => x.source === src && !have.has(x.uid)).length;
+            if (fresh >= 5) continue;
+            for (let extra = 1; extra <= 3 && fresh < 5; extra += 1) {
+              try {
+                const q = searchParams(page + extra);
+                q.set('sources', src);
+                q.set('nocache', '1');
+                const one = await api('/api/search?' + q, { retries: 1, signal: AbortSignal.timeout(120000) });
+                const add = (one.posts || []).filter(
+                  (x) => !have.has(x.uid) && !(data.posts || []).some((y) => y.uid === x.uid)
+                );
+                if (!add.length) continue;
+                for (const x of add) have.add(x.uid);
+                data.posts = [...(data.posts || []), ...add];
+                data.sources = data.sources || {};
+                data.sources[src] = { ...(one.sources?.[src] || {}), ok: true, count: Number(data.sources[src]?.count || 0) + add.length };
+                fresh += add.length;
+              } catch {
+                /* 继续下一页 */
+              }
+            }
+          }
+        }
         cachePut(page, data);
         applyData(data, { page, append, fromCache: false, beforeCards });
       }
