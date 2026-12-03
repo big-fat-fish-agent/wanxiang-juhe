@@ -385,6 +385,28 @@ const IMG_HOSTS = [
   { test: /(^|\.)idlecloud\.cc$/, referer: 'https://tag.idlecloud.cc/' },
 ];
 
+/* 图片代理并发上限：别一次向上游开太多连接，否则每张都变慢 */
+const IMG_FETCH_MAX = 12;
+let imgFetching = 0;
+const imgQueue = [];
+function imgSlot() {
+  const release = () => {
+    imgFetching -= 1;
+    const next = imgQueue.shift();
+    if (next) next();
+  };
+  if (imgFetching < IMG_FETCH_MAX) {
+    imgFetching += 1;
+    return Promise.resolve(release);
+  }
+  return new Promise((resolve) => {
+    imgQueue.push(() => {
+      imgFetching += 1;
+      resolve(release);
+    });
+  });
+}
+
 async function proxyImage(req, res, target, srcHint) {
   let url;
   try {
@@ -413,7 +435,10 @@ async function proxyImage(req, res, target, srcHint) {
   try {
     const conf = getConfig();
     const isDonmai = url.hostname.endsWith('donmai.us');
-    const upstream = await fetchRaw(target, {
+  const release = await imgSlot();
+  let upstream;
+  try {
+    upstream = await fetchRaw(target, {
       timeout: 30000,
       maxBytes: 40 * 1024 * 1024,
       retries: 0,
@@ -425,7 +450,10 @@ async function proxyImage(req, res, target, srcHint) {
         ...(isDonmai && conf.danbooru.userAgent ? { 'User-Agent': conf.danbooru.userAgent } : {}),
       },
     });
-    if (upstream.status >= 400) {
+  } finally {
+    release();
+  }
+  if (upstream.status >= 400) {
       return sendError(res, upstream.status, `图片源返回 ${upstream.status}`);
     }
     const type = String(upstream.headers.get('content-type') || 'image/jpeg').split(';')[0];
