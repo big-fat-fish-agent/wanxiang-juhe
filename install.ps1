@@ -183,7 +183,7 @@ if (-not $NoShortcut) {
 }
 New-Item -Path $regPath -Force | Out-Null
 Set-ItemProperty -Path $regPath -Name DisplayName -Value '万象聚合'
-Set-ItemProperty -Path $regPath -Name DisplayVersion -Value '1.0.6'
+Set-ItemProperty -Path $regPath -Name DisplayVersion -Value '1.0.7'
 Set-ItemProperty -Path $regPath -Name Publisher -Value 'local'
 Set-ItemProperty -Path $regPath -Name InstallLocation -Value $Target
 Set-ItemProperty -Path $regPath -Name InstallMode -Value $(if ($inPlace) { 'portable' } else { 'copy' })
