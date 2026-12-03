@@ -1305,10 +1305,12 @@ a.nav-item.nav-link:hover { color: var(--accent-dark); }
 }
 .changelog-btn:hover, .changelog-btn:focus-visible { color: var(--accent-dark); text-decoration: underline; }
 .changelog-pop {
-  position: fixed; left: 0; top: 0; width: 300px; max-height: 58vh; overflow: auto;
+  position: fixed; left: 0; top: 0; width: 320px; max-height: 60vh; overflow-y: auto; overscroll-behavior: contain;
   background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
   padding: 12px 14px; z-index: 900;
 }
+.changelog-pop::-webkit-scrollbar { width: 8px; }
+.changelog-pop::-webkit-scrollbar-thumb { background: #d9e2e0; border-radius: 4px; }
 .changelog-pop .cl-ver + .cl-ver { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .changelog-pop .cl-ver b { color: var(--accent-dark); font-size: 12.5px; }
 .changelog-pop .cl-ver ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); font-size: 12px; line-height: 1.65; }
