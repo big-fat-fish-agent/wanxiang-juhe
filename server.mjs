@@ -1275,9 +1275,20 @@ const server = http.createServer(async (req, res) => {
             }
             // 作者模式：G/D 站直接把作者名当标签拼进查询
             if (artist && source !== 'pixiv') useQ = [useQ, artist].filter(Boolean).join(' ');
+            // 热门：D站用官方 HOT（order:rank）；G站没有官方 HOT，用评分门槛 score:>=50 近似
+            if (sort === 'popular' && source === 'danbooru') {
+              useQ = [useQ, 'order:rank'].filter(Boolean).join(' ');
+            }
+            if (sort === 'popular' && source === 'gelbooru') {
+              useQ = [useQ, 'score:>=50'].filter(Boolean).join(' ');
+            }
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
             const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId, gmode });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
+            if (sort === 'popular' && source === 'gelbooru' && Array.isArray(r.posts) && r.posts.length) {
+              r.posts = r.posts.slice().sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
+              r.note = 'G站 HOT：评分 ≥50，按 score 排序';
+            }
             return r;
           })
         );
