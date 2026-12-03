@@ -56,7 +56,16 @@ if ($inPlace) {
   Write-Ok "就地安装：不复制文件，直接用 $Target"
 } else {
   New-Item -ItemType Directory -Force -Path $Target | Out-Null
-  foreach ($d in @('lib', 'public', 'tools')) {
+  # 先删掉旧代码目录再拷，避免老文件残留/嵌套（data 不动）
+  foreach ($d in @('lib', 'public', 'tools', 'assets')) {
+    $dst = Join-Path $Target $d
+    if (Test-Path $dst) { Remove-Item $dst -Recurse -Force }
+  }
+  foreach ($bad in @('public\public', 'lib\lib', 'tools\tools')) {
+    $bp = Join-Path $Target $bad
+    if (Test-Path $bp) { Remove-Item $bp -Recurse -Force }
+  }
+  foreach ($d in @('lib', 'public', 'tools', 'assets')) {
     if (Test-Path (Join-Path $src $d)) {
       Copy-Item (Join-Path $src $d) -Destination $Target -Recurse -Force
       Write-Step "$d\"
