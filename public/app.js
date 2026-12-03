@@ -1623,8 +1623,42 @@
     const t = Date.parse(p.createdAt || '');
     return Number.isFinite(t) ? t : 0;
   }
+  // 同一页里按时间混排，但同一站最多连续 2 张，避免「整屏只有一个站」
+  function mixWithinPage(list) {
+    const buckets = new Map();
+    for (const p of list) {
+      const k = p.source || 'other';
+      if (!buckets.has(k)) buckets.set(k, []);
+      buckets.get(k).push(p);
+    }
+    for (const arr of buckets.values()) arr.sort((a, b) => tsOf(b) - tsOf(a));
+    const out = [];
+    let last = '';
+    let run = 0;
+    while (out.length < list.length) {
+      let keys = [...buckets.keys()].filter((k) => buckets.get(k).length);
+      if (!keys.length) break;
+      if (last && run >= 2) {
+        const others = keys.filter((k) => k !== last);
+        if (others.length) keys = others;
+      }
+      keys.sort((a, b) => tsOf(buckets.get(b)[0]) - tsOf(buckets.get(a)[0]));
+      const pick = keys[0];
+      const post = buckets.get(pick).shift();
+      if (pick === last) run += 1;
+      else {
+        last = pick;
+        run = 1;
+      }
+      out.push(post);
+    }
+    return out;
+  }
+
   function sortPostsAll(posts) {
-    return posts.slice().sort(cmpPosts);
+    if (state.sort === 'popular') return posts.slice();
+    // 全局按时间混排，同一站最多连续 2 张：既接近「最新优先」，又不会整屏一个站
+    return mixWithinPage(posts);
   }
 
   function renderCards(container, posts, opts = {}) {
