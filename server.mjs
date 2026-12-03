@@ -807,7 +807,7 @@ const relaxCache = new Map();
 /* 搜索结果内存缓存：同一组查询 90 秒内直接返回，
    这样来回点标签、关掉再点回来、退回首页时都不用重新等源站 */
 const searchCache = new Map();
-const SEARCH_CACHE_TTL = 90 * 1000;
+const SEARCH_CACHE_TTL = 5 * 60 * 1000; // 5 分钟：同一关键词来回切标签不必反复打源站
 const SEARCH_CACHE_MAX = 300;
 /* 项目库最新版本：成功缓存 6 小时，失败 30 分钟（别每次开页面都去打 GitHub） */
 const updateCache = new Map();
