@@ -252,17 +252,14 @@
   }
 
   function searchParams(page) {
-    return new URLSearchParams({
+    const params = new URLSearchParams({
       q: effectiveQuery(),
       page: String(page),
       sort: state.sort,
       rating: state.rating,
       sources: [...state.sources].join(','),
-      // 源站可能吃不下这么多标签（D站匿名 2 个），服务端会用 ftags 再校验一次
       ftags: [...typedTags(), ...filterTags()].join(','),
-      // 用户点了「放宽为满足任一」才带上，默认是严格「全部满足」
       relax: state.relaxAny ? '1' : '',
-      // 只喂给 P站 的标签（日文标签在 G/D 站没有意义）
       ptags: pixivTags().join(','),
       artist: state.author?.name || '',
       artistId: state.author?.id || '',
@@ -276,6 +273,7 @@
         .filter((n) => n > 0);
       if (ids.length) params.set('pbefore', String(Math.min(...ids)));
     }
+    return params;
   }
 
   /** 退回首页默认流：清掉关键词与翻页状态，重新拉一次默认内容 */
@@ -552,7 +550,7 @@
                 .filter((n) => n > 0);
               if (ids.length) u.searchParams.set('pbefore', String(Math.min(...ids)));
             }
-            const data = await api(u.pathname + u.search, { retries: 1, signal: AbortSignal.timeout(9000) });
+            const data = await api(u.pathname + u.search, { retries: 1, signal: AbortSignal.timeout(job.key === 'pixiv' ? 20000 : 9000) });
             const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
             if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
             const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
