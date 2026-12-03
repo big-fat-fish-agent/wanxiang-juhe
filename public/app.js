@@ -47,6 +47,7 @@
     author: null, // {name, id}：作者模式
     authorPrevQ: '', // 进作者模式前搜索框里的词，退出时还原
     updateInfo: null, // 项目库最新版本 { latest, local, download, url }
+    aiFilter: 'all', // AI 作品过滤：all / hide / only
     page: 1,
     sort: 'new',
     rating: 'all',
@@ -265,6 +266,7 @@
       ptags: pixivTags().join(','),
       artist: state.author?.name || '',
       artistId: state.author?.id || '',
+      ai: state.aiFilter === 'all' ? '' : state.aiFilter,
     });
   }
 
@@ -288,6 +290,8 @@
     state.relaxAny = false;
     state.holdAppendUntil = Date.now() + 1500;
     if (state.loading) {
+      // 先把正在跑的那轮掐掉，免得新条件要等它跑完（尤其 G站 本家要十几秒）
+      try { state.searchAbort?.abort(); } catch { /* 忽略 */ }
       state.pendingSearch = true;
       return;
     }
@@ -298,8 +302,10 @@
   const resultCache = new Map(); // key -> { at, data }
   const RESULT_CACHE_TTL = 10 * 60 * 1000; // 10 分钟后算过期
   const RESULT_CACHE_MAX = 60;
+  // 缓存结构变了就改这个版本号，旧缓存自动作废（比如给结果加了 ai 标记）
+  const RESULT_CACHE_VERSION = 'v2-ai';
   function cacheKeyOf(page) {
-    return page + '|' + searchParams(page).toString();
+    return RESULT_CACHE_VERSION + '|' + page + '|' + searchParams(page).toString();
   }
   function cacheGet(page) {
     const k = cacheKeyOf(page);
@@ -417,7 +423,7 @@
    * G站先要 safebooru（快、全年龄），再补 gelbooru 本家（慢，回来多少补多少）。
    * append=true 时是翻页：保留已有卡片，把新一批按段补在后面。
    */
-  async function stagedLoad(page, append = false) {
+  async function stagedLoad(page, append = false, signal = null) {
     const base = searchParams(page);
     // 每段都只查一个源：searchParams 里本来就带 sources，必须覆盖而不是追加
     const urlFor = (src, gmode) => {
@@ -447,11 +453,12 @@
     };
     acc.posts = acc.base.slice();
     const startedAt = Date.now();
-    const paint = () => {
+    const paint = (initial = false) => {
       state.page = page;
       state.posts = acc.posts;
       state.hasMore = acc.hasMore;
-      renderCards($('#grid'), state.posts);
+      // 第一帧别把旧卡片清空：等第一个源回来再换，避免白屏一闪
+      if (!initial) renderCards($('#grid'), state.posts);
       $('#empty').hidden = state.posts.length > 0;
       $('#loadMoreBtn').hidden = !state.hasMore;
       updateGridEnd();
@@ -468,14 +475,21 @@
         `${all ? '<span class="pill good">完全加载完成</span>' : '<span class="pill">分段加载中</span>'}${steps}${errPills}` +
         `<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${Date.now() - startedAt}ms${all && !state.hasMore ? ' · 已到底' : ''}</span>`;
     };
-    paint();
+    paint(true);
     await Promise.all(
       jobs.map(async (job) => {
         try {
-          const data = await api(job.url, {
-            retries: 1,
-            signal: AbortSignal.timeout(job.slow ? 45000 : 25000),
-          });
+          const ctrl = new AbortController();
+          const onAbort = () => ctrl.abort();
+          if (signal) signal.addEventListener('abort', onAbort, { once: true });
+          const timer = setTimeout(() => ctrl.abort(), job.slow ? 45000 : 25000);
+          let data;
+          try {
+            data = await api(job.url, { retries: 1, signal: ctrl.signal });
+          } finally {
+            clearTimeout(timer);
+            if (signal) signal.removeEventListener('abort', onAbort);
+          }
           const srcKey = job.key === 'gsafe' || job.key === 'gslow' ? 'gelbooru' : job.key;
           if (data.sources?.[srcKey]) acc.sources[srcKey] = data.sources[srcKey];
           const fresh = (data.posts || []).filter((p) => !acc.seen.has(p.uid));
@@ -483,7 +497,8 @@
           acc.posts.push(...fresh);
           acc.hasMore = acc.hasMore || Boolean(data.hasMore);
         } catch (err) {
-          acc.errors.push({ label: job.label, text: (err && err.message) || '失败' });
+          // 主动取消（切了开关/标签）不算错误
+          if (!(signal && signal.aborted)) acc.errors.push({ label: job.label, text: (err && err.message) || '失败' });
         } finally {
           acc.done += 1;
           acc.finished[job.key] = true;
@@ -521,6 +536,9 @@
 
     // 多个源 → 分段加载；翻页也一样分段（不然第 2 页的 G站 又只剩 safe）
     const staged = !state.relaxAny && state.sources.size > 1;
+    // 新一轮搜索开始：给这一轮一个可中止的信号，切开关/改标签时能立刻停掉旧请求
+    state.searchAbort = new AbortController();
+    const searchSignal = state.searchAbort.signal;
     state.loading = true;
     // 卡死保护：万一请求一直不回来，别让界面无限转圈
     const watchdog = setTimeout(() => {
@@ -541,7 +559,7 @@
 
     try {
       if (staged) {
-        await stagedLoad(page, append);
+        await stagedLoad(page, append, searchSignal);
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
         const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
@@ -1401,7 +1419,21 @@
     }
   }
 
+  /** 判断一张图是不是 AI 作品：P站看官方标记，G/D 站看标签 */
+  function isAiPost(p) {
+    if (!p) return false;
+    if (p.ai || p.extra?.isAI || p.extra?.ai) return true;
+    return (p.tags || []).some((t) => /^(ai[-_ ]?(generated|assisted|art)|generated[-_ ]?by[-_ ]?ai)$/i.test(String(t.name || t.en || '')));
+  }
+  /** 三联开关：hide=不显示 AI / all=默认 / only=只看 AI */
+  function aiPass(p) {
+    if (state.aiFilter === 'only') return isAiPost(p);
+    if (state.aiFilter === 'hide') return !isAiPost(p);
+    return true;
+  }
+
   function renderCards(container, posts, opts = {}) {
+    posts = (posts || []).filter(aiPass);
     const group = opts.group !== false;
     const entries = group ? groupEntries(posts) : posts.map((post) => ({ kind: 'post', post }));
     container.innerHTML = entries
@@ -3354,6 +3386,18 @@
     $('#updateClose')?.addEventListener('click', () => ($('#updateMask').hidden = true));
     $('#updateMask')?.addEventListener('click', (e) => { if (e.target.id === 'updateMask') $('#updateMask').hidden = true; });
     $('#checkUpdateBtn')?.addEventListener('click', () => checkRepoUpdate({ manual: true }));
+    // AI 作品三联开关（不显示 AI / 默认 / 只看 AI）：本地即时过滤，不重新拉图
+    $('#aiSwitch')?.addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-ai]');
+      if (!b) return;
+      state.aiFilter = b.dataset.ai;
+      $$('#aiSwitch button').forEach((x) => x.classList.toggle('on', x === b));
+      renderCards($('#grid'), state.posts);
+      const shown = state.posts.filter(aiPass).length;
+      const label = state.aiFilter === 'only' ? '只看 AI' : state.aiFilter === 'hide' ? '不显示 AI' : '默认（全部）';
+      const el = $('#statusline');
+      if (el) el.innerHTML = `<span class="pill">AI：${esc(label)}</span><span>显示 ${shown} / ${state.posts.length} 张（可继续下滑加载更多）</span>`;
+    });
     // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
     const clBox = $('#changelog');
     const clPop = $('#changelogPop');

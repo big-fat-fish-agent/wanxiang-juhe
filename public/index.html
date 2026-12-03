@@ -86,6 +86,14 @@
         <button type="button" class="changelog-btn" id="changelogBtn" title="悬停查看最近三个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
           <div class="cl-ver">
+            <b>1.0.3</b>
+            <ul>
+              <li>顶栏新增 AI 三联开关：不显示 AI / 默认 / 只看 AI</li>
+              <li>P站按官方标记、G/D 站按标签识别 AI 作品</li>
+              <li>默认模式仍是全部作品，步进分段加载保持不变</li>
+            </ul>
+          </div>
+          <div class="cl-ver">
             <b>1.0.2</b>
             <ul>
               <li>分段加载：三站谁先回来谁先上图，不用等齐</li>
@@ -127,6 +135,11 @@
         <div class="suggest" id="suggest" hidden></div>
       </div>
       <span class="search-limit" id="searchLimit" title="D站（Danbooru）匿名账号一条查询最多 2 个标签，多出来的会被丢掉；因为这类站点对标签数量有硬限制，用它做「多标签分类筛选」并不可靠，想精确筛选建议单独用支持多标签的站（G站）或直接在搜索框输两个标签。">ⓘ D站限 2 个标签</span>
+      <div class="ai-switch" id="aiSwitch" role="group" aria-label="AI 作品过滤">
+        <button type="button" data-ai="hide" title="不显示 AI 生成的作品">不显示 AI</button>
+        <button type="button" data-ai="all" class="on" title="全部作品（默认，不论是不是 AI）">默认</button>
+        <button type="button" data-ai="only" title="只看 AI 生成的作品">只看 AI</button>
+      </div>
       <p class="search-hint">搜索框直接输入 <code>@作者名</code> 回车 = 只看这个作者的作品；也可以点卡片右上角的「同作者」</p>
       <div class="toolbar">
         <button class="btn ghost small auto-refresh-btn on" id="autoRefreshBtn" title="每 3 分钟自动检查有没有新作品，点一下关掉"><i class="dot"></i>自动刷新</button>
@@ -689,6 +702,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261203l"></script>
+<script src="/app.js?v=20261203q"></script>
 </body>
 </html>

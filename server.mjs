@@ -1034,7 +1034,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.2', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.3', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
@@ -1092,6 +1092,8 @@ const server = http.createServer(async (req, res) => {
       const artistId = (url.searchParams.get('artistId') || '').trim();
       const sort = url.searchParams.get('sort') === 'popular' ? 'popular' : 'new';
       const rating = url.searchParams.get('rating') || 'all';
+      // AI 作品过滤：all=默认全部 / hide=不显示 AI / only=只看 AI
+      const aiMode = ['hide', 'only'].includes(url.searchParams.get('ai')) ? url.searchParams.get('ai') : 'all';
       // 分类里选中的标签：源站各有标签数上限（D站匿名只有 2 个），
       // 所以这里拿全量条件对结果再过滤一遍，保证显示的图真的符合所有选中项
       let ftags = (url.searchParams.get('ftags') || '')
@@ -1282,6 +1284,14 @@ const server = http.createServer(async (req, res) => {
       // 同一站同一条帖子只保留一次（源站分页重叠时会出现重复）
       const seenUid = new Set();
       posts = posts.filter((p) => (seenUid.has(p.uid) ? false : (seenUid.add(p.uid), true)));
+
+      // 标出 AI 作品：P站用官方 aiType，G/D 站看标签；再按前端的三联开关过滤
+      const AI_TAG_RE = /^(ai[-_ ]?(generated|assisted|art)|generated[-_ ]?by[-_ ]?ai)$/i;
+      const isAiPost = (p) =>
+        Boolean(p.extra?.isAI || p.extra?.ai || (p.tags || []).some((t) => AI_TAG_RE.test(String(t.name || ''))));
+      posts = posts.map((p) => ({ ...p, ai: isAiPost(p) }));
+      if (aiMode === 'hide') posts = posts.filter((p) => !p.ai);
+      else if (aiMode === 'only') posts = posts.filter((p) => p.ai);
 
       const perSource = {};
       for (const r of results) {

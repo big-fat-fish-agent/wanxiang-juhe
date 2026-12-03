@@ -1312,3 +1312,16 @@ a.nav-item.nav-link:hover { color: var(--accent-dark); }
 .changelog-pop .cl-ver + .cl-ver { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--line); }
 .changelog-pop .cl-ver b { color: var(--accent-dark); font-size: 12.5px; }
 .changelog-pop .cl-ver ul { margin: 6px 0 0; padding-left: 16px; color: var(--text-2); font-size: 12px; line-height: 1.65; }
+/* 顶栏 AI 作品三联开关 */
+.ai-switch {
+  display: inline-flex; flex: none; align-items: center; gap: 0;
+  border: 1px solid var(--line-strong); border-radius: 9px; overflow: hidden;
+  background: #fbfcfc; height: 32px;
+}
+.ai-switch button {
+  border: 0; background: transparent; cursor: pointer; font-size: 12px; line-height: 1;
+  padding: 0 10px; height: 100%; color: var(--muted); white-space: nowrap;
+}
+.ai-switch button + button { border-left: 1px solid var(--line); }
+.ai-switch button:hover { background: #f1f6f6; color: var(--text); }
+.ai-switch button.on { background: var(--accent-soft); color: var(--accent-dark); font-weight: 600; }

@@ -1,6 +1,6 @@
 {
   "name": "wanxiang-hub",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "private": true,
   "type": "module",
   "description": "万象聚合：P站 / G站 / D站 / AItag 四站数据聚合浏览与标签工作台",
