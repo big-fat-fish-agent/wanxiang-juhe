@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261208a" />
+<link rel="stylesheet" href="/styles.css?v=20261208b" />
 </head>
 <body>
 <div class="app">
@@ -88,6 +88,7 @@
           <div class="cl-ver">
             <b>1.0.8</b>
             <ul>
+              <li>设置里的三站（P站 / D站 / G站）改成可折叠：默认只显示站名和箭头，点开才展开 Key / Cookie 等设置</li>
               <li>翻页不会再「只出 G站」：排序改成「页优先、页内按时间」，新加载的一页一定接在下面，页内三站交错</li>
               <li>P站 翻页死循环修复：取图位置改成按页推进，不再因为「这一页全是重复图」而永远停在同一段</li>
               <li>翻页按「真正新增」判断：某站回来但全是已加载过的，会自动再往后多要几页这个站</li>
@@ -400,8 +401,9 @@
               <p class="hint">改完保存后需要重启服务生效（唤醒器会自动拉起新的）。</p>
             </fieldset>
 
-<fieldset>
-              <legend>G站 Gelbooru</legend>
+<details class="src-fold" open-data="G站">
+              <summary><span class="fold-name">G站 Gelbooru</span><span class="fold-arrow">▾</span></summary>
+              <div class="fold-body">
               <div class="src-section">
                 <div class="src-section-title">API</div>
                 <label>API Key <input id="cfgGelKey" placeholder="可整段粘贴 &api_key=...&user_id=...，会自动拆开" />
@@ -419,10 +421,12 @@
                   <span class="key-row"><span class="key-state" id="cfgGelCookieState">未设置</span><button type="button" class="link-btn clear-key" data-clear="gelbooru.cookie" hidden>清除</button></span>
                 </label>
               </div>
-            </fieldset>
+            </div>
+            </details>
 
-<fieldset>
-              <legend>D站 Danbooru</legend>
+<details class="src-fold" open-data="D站">
+              <summary><span class="fold-name">D站 Danbooru</span><span class="fold-arrow">▾</span></summary>
+              <div class="fold-body">
               <label>站点地址 <input id="cfgDanBase" placeholder="https://danbooru.donmai.us" /></label>
               <div class="src-section">
                 <div class="src-section-title">API</div>
@@ -451,10 +455,12 @@
               <button class="btn ghost small" id="probeBtn">测试连接</button>
               <span class="probe-result" id="probeResult"></span>
               </div>
-            </fieldset>
+            </div>
+            </details>
 
-<fieldset>
-              <legend>P站 Pixiv</legend>
+<details class="src-fold" open-data="P站">
+              <summary><span class="fold-name">P站 Pixiv</span><span class="fold-arrow">▾</span></summary>
+              <div class="fold-body">
               <div class="src-section">
                 <div class="src-section-title">API</div>
                 <div class="appapi-box">
@@ -488,7 +494,8 @@
                   </ol>
                 </details>
               </div>
-            </fieldset>
+            </div>
+            </details>
           </div>
           <div class="settings-side">
 <fieldset>
@@ -756,6 +763,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261208a"></script>
+<script src="/app.js?v=20261208b"></script>
 </body>
 </html>

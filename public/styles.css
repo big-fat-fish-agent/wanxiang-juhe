@@ -1349,3 +1349,36 @@ a.nav-item.nav-link:hover { color: var(--accent-dark); }
 }
 .refresh-menu .rm-item:hover { background: #f2f8f6; }
 .refresh-menu .rm-item.on { background: #e9f7f3; color: var(--accent-dark); font-weight: 600; }
+
+/* 设置里的三站：默认折叠，只显示站名 + 箭头 */
+.src-fold {
+  border: 1px solid var(--line, #e6e8eb);
+  border-radius: 12px;
+  background: #fff;
+  padding: 0 14px;
+  margin: 0 0 14px;
+}
+.src-fold > summary {
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  padding: 14px 2px;
+  font-weight: 700;
+  font-size: 15px;
+  color: #1f2937;
+  user-select: none;
+}
+.src-fold > summary::-webkit-details-marker { display: none; }
+.src-fold > summary::marker { content: ''; }
+.src-fold .fold-arrow {
+  font-size: 12px;
+  color: #6b7280;
+  transition: transform .18s ease;
+  transform: rotate(-90deg);
+}
+.src-fold[open] .fold-arrow { transform: rotate(0deg); }
+.src-fold .fold-body { padding: 0 2px 16px; }
+.src-fold[open] > summary { border-bottom: 1px dashed #eceff3; margin-bottom: 12px; }
