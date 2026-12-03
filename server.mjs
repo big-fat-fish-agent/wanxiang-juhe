@@ -506,23 +506,62 @@ function interleave(results, sort) {
   return out;
 }
 
-async function searchSource(source, opts) {
-  const conf = getConfig();
-  await throttle(source);
-  const started = Date.now();
-  try {
-    let out;
-    if (source === 'pixiv') out = await pixiv.search({ ...opts, cookie: conf.pixiv.cookie });
-    else if (source === 'gelbooru') out = await gelbooru.search({ ...opts, cfg: conf.gelbooru });
-    else if (source === 'danbooru') out = await danbooru.search({ ...opts, cfg: conf.danbooru });
-    else throw new SourceError('未知数据源 ' + source);
-    return { source, ok: true, ms: Date.now() - started, ...out };
-  } catch (err) {
-    return { source, ok: false, ms: Date.now() - started, error: err.message, hint: err.hint || '', posts: [] };
-  }
+const SRC_ATTEMPTS = 5;
+const SRC_TRY_TIMEOUT = 20000;
+
+function withTryTimeout(promise, ms, label) {
+  return new Promise((resolve, reject) => {
+    let done = false;
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      const err = new Error(`${label} 20 秒内没有响应`);
+      err.timeout = true;
+      reject(err);
+    }, ms);
+    promise.then(
+      (v) => { if (done) return; done = true; clearTimeout(timer); resolve(v); },
+      (e) => { if (done) return; done = true; clearTimeout(timer); reject(e); }
+    );
+  });
 }
 
-/** 中文名归一化：去掉括号说明、空格、大小写 */
+async function searchSource(source, opts) {
+  const conf = getConfig();
+  const started = Date.now();
+  let lastErr = null;
+  for (let attempt = 1; attempt <= SRC_ATTEMPTS; attempt += 1) {
+    await throttle(source);
+    try {
+      const out = await withTryTimeout(
+        (async () => {
+          if (source === 'pixiv') return pixiv.search({ ...opts, cookie: conf.pixiv.cookie });
+          if (source === 'gelbooru') return gelbooru.search({ ...opts, cfg: conf.gelbooru });
+          if (source === 'danbooru') return danbooru.search({ ...opts, cfg: conf.danbooru });
+          throw new SourceError('未知数据源 ' + source);
+        })(),
+        SRC_TRY_TIMEOUT,
+        source
+      );
+      return { source, ok: true, ms: Date.now() - started, ...out };
+    } catch (err) {
+      lastErr = err;
+      const msg = String((err && err.message) || '');
+      if (/40[13]|unauthor|forbidden|api_key/i.test(msg)) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+  }
+  return {
+    source,
+    ok: false,
+    ms: Date.now() - started,
+    attempts: SRC_ATTEMPTS,
+    error: `连接失败（已重试 ${SRC_ATTEMPTS} 次）`,
+    hint: lastErr && lastErr.timeout ? '每次等 20 秒仍没连上，检查代理/网络后再试' : (lastErr && lastErr.hint) || '检查代理或网络',
+    posts: [],
+  };
+}
+
 function normCn(v) {
   return String(v || '')
     .replace(/[（(][^）)]*[）)]/g, '')
@@ -743,11 +782,6 @@ const SEARCH_CACHE_MAX = 300;
 /* 项目库最新版本：成功缓存 6 小时，失败 30 分钟（别每次开页面都去打 GitHub） */
 const updateCache = new Map();
 
-/* 慢源熔断：某个源连续两次超时/超过 8 秒，就跳过它 5 分钟，别让整页跟着干等 */
-const sourceSlow = new Map(); // source -> { strikes, until }
-const SLOW_MS = 8000;
-const SLOW_TTL = 5 * 60 * 1000;
-const SLOW_STRIKES = 2;
 function searchCacheKey(sp) {
   return [...sp.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -1211,35 +1245,8 @@ const server = http.createServer(async (req, res) => {
             // 作者模式：G/D 站直接把作者名当标签拼进查询
             if (artist && source !== 'pixiv') useQ = [useQ, artist].filter(Boolean).join(' ');
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
-            // 这个源最近老超时：先跳过，别让整页等它（5 分钟后自动恢复）
-            // 分段加载显式点名要 gelbooru 本家（gmode=slow）时不拦
-            const slow = sourceSlow.get(source);
-            if (!gmode && slow && slow.until > Date.now()) {
-              return {
-                source,
-                ok: false,
-                posts: [],
-                ms: 0,
-                hasMore: false,
-                skipped: true,
-                error: '',
-                hint: '',
-                note: '响应太慢，已暂时跳过（5 分钟后自动重试）',
-              };
-            }
             const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId, gmode });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
-            // 记录健康度：连续两次慢/失败就先跳过它，快回来就恢复正常
-            const took = Number(r.ms) || 0;
-            if (gmode) { sourceSlow.delete(source); return r; }
-            if (r.ok && took <= 3000) {
-              sourceSlow.delete(source);
-            } else if (!r.ok || took > SLOW_MS) {
-              const cur = sourceSlow.get(source) || { strikes: 0, until: 0 };
-              cur.strikes += 1;
-              if (cur.strikes >= SLOW_STRIKES) cur.until = Date.now() + SLOW_TTL;
-              sourceSlow.set(source, cur);
-            }
             return r;
           })
         );
