@@ -484,6 +484,7 @@ body.dense .card-meta { margin-top: 1px; }
 .howto ol { margin: 10px 0 4px; padding-left: 20px; color: var(--text-2); font-size: 12.5px; line-height: 1.9; }
 .howto li { margin-bottom: 2px; }
 .settings-actions { display: flex; gap: 10px; }
+.settings-actions.inline { margin: 12px 0 4px; align-items: center; }
 .probe-result { font-size: 12px; margin-left: 6px; }
 .probe-result.ok { color: #15803d; }
 .probe-result.bad { color: #b91c1c; }
