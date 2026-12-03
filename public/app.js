@@ -3210,15 +3210,23 @@
 
   /* ------------------------------------------------------------ 新作品自动刷新 */
 
-  const AUTO_REFRESH_MS = 60000; // 1 分钟
+    // 自动刷新间隔：默认 60 秒，可在齿轮里改（60/120/300/600）
+  const AUTO_REFRESH_OPTIONS = [60000, 120000, 300000, 600000];
+  function refreshMs() {
+    const v = Number(localStorage.getItem('wx_refresh_ms') || 60000);
+    return AUTO_REFRESH_OPTIONS.includes(v) ? v : 60000;
+  }
+  function fmtMs(ms) {
+    return ms >= 60000 ? Math.round(ms / 1000) + ' 秒' : Math.round(ms / 1000) + ' 秒';
+  }
 
   function syncAutoRefreshUI() {
     const btn = $('#autoRefreshBtn');
     if (!btn) return;
     btn.classList.toggle('on', Boolean(state.autoRefresh));
     btn.title = state.autoRefresh
-      ? '每 1 分钟自动检查有没有新作品，点一下关掉'
-      : '自动刷新已关闭，点一下开启（每 1 分钟）';
+      ? `每 ${fmtMs(refreshMs())} 自动检查有没有新作品，点一下关掉`
+      : `自动刷新已关闭，点一下开启（每 ${fmtMs(refreshMs())}）`;
   }
 
   // 从别的标签页切回来时，分类区如果空了就补渲染一次
@@ -3232,14 +3240,14 @@
     clearInterval(state.refreshTimer);
     syncAutoRefreshUI();
     if (!state.autoRefresh) return;
-    state.refreshTimer = setInterval(checkNewPosts, AUTO_REFRESH_MS);
+    state.refreshTimer = setInterval(checkNewPosts, refreshMs());
   }
 
   function setAutoRefresh(on, quiet = false) {
     state.autoRefresh = Boolean(on);
     localStorage.setItem('wx_autorefresh', state.autoRefresh ? '1' : '0');
     startAutoRefresh();
-    if (!quiet) toast(state.autoRefresh ? '自动刷新已开启：每 1 分钟检查一次' : '自动刷新已关闭');
+    if (!quiet) toast(state.autoRefresh ? `自动刷新已开启：每 ${fmtMs(refreshMs())} 检查一次` : '自动刷新已关闭');
   }
 
   function showNewPill(count) {
@@ -3294,7 +3302,14 @@
       }
       // 新作品挤到最前面
       state.posts = fresh.concat(state.posts);
-      if (atTop) {
+      if (state.sort !== 'popular') {
+        // 最新排序：新图直接塞到卡片区最前面，不用等用户点
+        const keep = window.scrollY;
+        renderCards($('#grid'), state.posts);
+        if (!atTop) window.scrollTo({ top: keep, behavior: 'instant' });
+        $('#newPill').hidden = true;
+        toast(`新增 ${fresh.length} 张新作品`);
+      } else if (atTop) {
         renderCards($('#grid'), state.posts);
         $('#newPill').hidden = true;
         toast(`新增 ${fresh.length} 张新作品`);
@@ -3525,6 +3540,42 @@
     $('#checkUpdateBtn')?.addEventListener('click', () => checkRepoUpdate({ manual: true }));
     // 自动刷新开关 / 手动刷新 / 「有新作品」胶囊：之前漏了绑定，点了没反应
     $('#autoRefreshBtn')?.addEventListener('click', () => setAutoRefresh(!state.autoRefresh));
+
+  // 齿轮：选择自动刷新间隔（60/120/300/600 秒）
+  const gearBtn = $('#refreshGearBtn');
+  const gearMenu = $('#refreshMenu');
+  const syncGear = () => {
+    if (!gearMenu) return;
+    const cur = refreshMs();
+    $$('.rm-item', gearMenu).forEach((b) => b.classList.toggle('on', Number(b.dataset.ms) === cur));
+    if (gearBtn) {
+      gearBtn.title = `设置自动刷新间隔（当前 ${fmtMs(cur)}）`;
+      gearBtn.setAttribute('aria-expanded', String(!gearMenu.hidden));
+    }
+  };
+  gearBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!gearMenu) return;
+    gearMenu.hidden = !gearMenu.hidden;
+    syncGear();
+  });
+  gearMenu?.addEventListener('click', (e) => {
+    const item = e.target.closest('.rm-item');
+    if (!item) return;
+    e.stopPropagation();
+    localStorage.setItem('wx_refresh_ms', item.dataset.ms);
+    gearMenu.hidden = true;
+    startAutoRefresh();
+    syncGear();
+    toast(`自动刷新间隔已设为 ${fmtMs(Number(item.dataset.ms))}`);
+  });
+  document.addEventListener('click', (e) => {
+    if (!gearMenu || gearMenu.hidden) return;
+    if (gearMenu.contains(e.target) || e.target.closest('#refreshGearBtn')) return;
+    gearMenu.hidden = true;
+    syncGear();
+  });
+  syncGear();
     $('#refreshBtn')?.addEventListener('click', () => manualRefresh());
     $('#newPill')?.addEventListener('click', () => {
       if (!state.pendingNew?.length) return;
