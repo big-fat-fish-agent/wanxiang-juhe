@@ -276,6 +276,8 @@
         pb = ids.length ? Math.min(...ids) : 0;
       }
       if (pb) params.set('pbefore', String(pb));
+      const pcount = state.posts.filter((x) => x.source === 'pixiv').length;
+      if (pcount) params.set('poff', String(pcount));
     }
     return params;
   }
@@ -1694,6 +1696,8 @@
   }
 
   function renderCards(container, posts, opts = {}) {
+    // 关掉的站一律不显示（不管数据从缓存还是合并里来）
+    if (posts && posts.length) posts = posts.filter((x) => !x || state.sources.has(x.source));
     posts = (posts || []).filter(aiPass);
     const group = opts.group !== false;
     const entries = group ? groupEntries(posts) : posts.map((post) => ({ kind: 'post', post }));
@@ -3118,6 +3122,11 @@
           toast('至少要留一个搜索源');
           return;
         }
+        // 关掉某个源：先把已加载的该站卡片从界面移除，再重新搜
+        const keep = state.sources;
+        state.posts = state.posts.filter((p) => keep.has(p.source));
+        renderCards($('#grid'), state.posts);
+        $('#empty').hidden = state.posts.length > 0;
         renderSources();
         doSearch();
       })
