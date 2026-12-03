@@ -484,7 +484,7 @@ function sortPosts(posts, sort) {
 
 /** 各站结果轮流交错，避免聚合页被单一站点刷屏 */
 /** AI 作品判定：P站官方标记优先，G/D 站看标签 */
-const AI_TAG_RE = /^(ai[-_ ]?(generated|assisted|art)|generated[-_ ]?by[-_ ]?ai)$/i;
+const AI_TAG_RE = /^(ai|ai[-_ ]?(generated|assisted|art|illustration)|generated[-_ ]?by[-_ ]?ai|生成ai|aiイラスト)$/i;
 function isAiPost(p) {
   return Boolean(p.extra?.isAI || p.extra?.ai || (p.tags || []).some((t) => AI_TAG_RE.test(String(t.name || ''))));
 }
