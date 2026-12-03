@@ -540,7 +540,7 @@
 
     // 多个源 → 分段加载；翻页也一样分段（不然第 2 页的 G站 又只剩 safe）
     // AI 过滤时走合并请求：服务端会多翻几页专门找 AI 作品，分段反而拿不到
-    const staged = state.aiFilter === 'all' && !state.relaxAny && state.sources.size > 1;
+    const staged = state.aiFilter === 'all' && !state.relaxAny && state.sources.size >= 1;
     // 新一轮搜索开始：给这一轮一个可中止的信号，切开关/改标签时能立刻停掉旧请求
     state.searchAbort = new AbortController();
     const searchSignal = state.searchAbort.signal;
