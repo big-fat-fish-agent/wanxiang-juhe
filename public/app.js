@@ -486,7 +486,7 @@
           const ctrl = new AbortController();
           const onAbort = () => ctrl.abort();
           if (signal) signal.addEventListener('abort', onAbort, { once: true });
-          const timer = setTimeout(() => ctrl.abort(), job.slow ? 45000 : 25000);
+          const timer = setTimeout(() => ctrl.abort(), 130000);
           let data;
           try {
             data = await api(job.url, { retries: 1, signal: ctrl.signal });
@@ -552,7 +552,7 @@
       const b = $('#loadMoreBtn');
       if (b) b.disabled = false;
       try { toast('这次加载卡住了，已自动恢复；再滑一下或点「加载下一页」重试', 6000); } catch { /* 忽略 */ }
-    }, 100000);
+    }, 160000);
     const beforeCards = cardCount();
     if (!append) state.fillBudget = 0;
     if (!append && !cached) {
@@ -567,7 +567,7 @@
         await stagedLoad(page, append, searchSignal);
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
-        const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
+        const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(130000) });
         if (!append) cachePut(page, data);
         applyData(data, { page, append, fromCache: false, beforeCards });
       }
@@ -1453,7 +1453,7 @@
       try {
         data = await api('/api/search?' + searchParams(nextPage), {
           retries: 1,
-          signal: AbortSignal.timeout(30000),
+          signal: AbortSignal.timeout(120000),
         });
       } catch {
         break;
