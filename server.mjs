@@ -1313,7 +1313,11 @@ const server = http.createServer(async (req, res) => {
             // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
             const perLimit = conditions.length ? 60 : 20;
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
-            const r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
+            let r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
+            if (!r.posts.length && source !== 'gelbooru') {
+              await new Promise((z) => setTimeout(z, 300));
+              r = await searchSource(source, { q: useQ, page, sort, limit: perLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '', offsetHint: source === 'pixiv' ? poff : 0 });
+            }
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
             if (sort === 'popular' && source === 'gelbooru' && Array.isArray(r.posts) && r.posts.length) {
               r.posts = r.posts.slice().sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
