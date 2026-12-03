@@ -3534,15 +3534,15 @@
       updateGridEnd();
       queueSearch();
     });
-    // 侧栏「更新说明」：鼠标指上去 / 键盘聚焦就弹出最近三个版本
+    // 侧栏「更新说明」：点一下常驻，点小窗口外面（或按 Esc）才关
     const clBox = $('#changelog');
     const clPop = $('#changelogPop');
-    if (clBox && clPop) {
-      // 侧栏有 zoom，弹层留在里面会被卡片区盖住：挂到 body 上再用 position:fixed 定位
+    const clBtn = $('#changelogBtn');
+    if (clBox && clPop && clBtn) {
+      // 侧栏有 zoom，弹层挂到 body 上再用 position:fixed 定位，避免被卡片区盖住
       document.body.appendChild(clPop);
-      const showCl = () => {
-        const r = clBox.getBoundingClientRect();
-        clPop.hidden = false;
+      const place = () => {
+        const r = clBtn.getBoundingClientRect();
         const w = clPop.offsetWidth || 300;
         const h = clPop.offsetHeight || 280;
         let left = r.right + 10;
@@ -3552,21 +3552,33 @@
         clPop.style.left = left + 'px';
         clPop.style.top = top + 'px';
       };
-      const hideCl = () => { clPop.hidden = true; };
-      // 弹层挂在 body 上，鼠标从按钮挪到弹层会穿过缝隙：延迟隐藏，进弹层就取消
-      let hideTimer = 0;
-      const scheduleHide = () => {
-        clearTimeout(hideTimer);
-        hideTimer = setTimeout(hideCl, 200);
+      const openCl = () => {
+        clPop.hidden = false;
+        clBtn.setAttribute('aria-expanded', 'true');
+        place();
       };
-      clBox.addEventListener('mouseenter', showCl);
-      clBox.addEventListener('mouseleave', scheduleHide);
-      clBox.addEventListener('focusin', showCl);
-      clBox.addEventListener('focusout', scheduleHide);
-      clPop.addEventListener('mouseenter', () => clearTimeout(hideTimer));
-      clPop.addEventListener('mouseleave', hideCl);
-      window.addEventListener('resize', hideCl);
-      window.addEventListener('scroll', hideCl, true);
+      const closeCl = () => {
+        clPop.hidden = true;
+        clBtn.setAttribute('aria-expanded', 'false');
+      };
+      clBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        if (clPop.hidden) openCl();
+        else closeCl();
+      });
+      // 点小窗口内部不关，点外面才关
+      clPop.addEventListener('click', (e) => e.stopPropagation());
+      document.addEventListener('click', (e) => {
+        if (clPop.hidden) return;
+        if (clBox.contains(e.target) || clPop.contains(e.target)) return;
+        closeCl();
+      });
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !clPop.hidden) closeCl();
+      });
+      window.addEventListener('resize', () => {
+        if (!clPop.hidden) place();
+      });
     }
     // 详情里点作者名 → 关掉详情，进「同作者」结果（作者主页走独立的「作者主页」按钮）
     $('#detailMeta').addEventListener('click', (e) => {
