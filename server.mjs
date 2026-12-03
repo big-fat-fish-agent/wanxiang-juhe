@@ -483,6 +483,12 @@ function sortPosts(posts, sort) {
 }
 
 /** 各站结果轮流交错，避免聚合页被单一站点刷屏 */
+/** AI 作品判定：P站官方标记优先，G/D 站看标签 */
+const AI_TAG_RE = /^(ai[-_ ]?(generated|assisted|art)|generated[-_ ]?by[-_ ]?ai)$/i;
+function isAiPost(p) {
+  return Boolean(p.extra?.isAI || p.extra?.ai || (p.tags || []).some((t) => AI_TAG_RE.test(String(t.name || ''))));
+}
+
 function interleave(results, sort) {
   const buckets = results.map((r) => sortPosts([...(r.posts || [])], sort));
   const out = [];
@@ -1197,6 +1203,11 @@ const server = http.createServer(async (req, res) => {
             }
             // 选中多个标签时条件很严，单页 40 条往往被筛空；给每站放大到 100 条
             const perSourceLimit = conditions.length ? 100 : undefined;
+            // 只看 AI：直接把 AI 标签拼进搜索，按当前排序去搜 AI 作品本身（不是筛现有结果）
+            if (aiMode === 'only') {
+              const aiTag = source === 'pixiv' ? 'AI' : source === 'danbooru' ? 'ai-generated' : 'ai_generated';
+              useQ = [useQ, aiTag].filter(Boolean).join(' ');
+            }
             // 作者模式：G/D 站直接把作者名当标签拼进查询
             if (artist && source !== 'pixiv') useQ = [useQ, artist].filter(Boolean).join(' ');
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
@@ -1286,9 +1297,6 @@ const server = http.createServer(async (req, res) => {
       posts = posts.filter((p) => (seenUid.has(p.uid) ? false : (seenUid.add(p.uid), true)));
 
       // 标出 AI 作品：P站用官方 aiType，G/D 站看标签；再按前端的三联开关过滤
-      const AI_TAG_RE = /^(ai[-_ ]?(generated|assisted|art)|generated[-_ ]?by[-_ ]?ai)$/i;
-      const isAiPost = (p) =>
-        Boolean(p.extra?.isAI || p.extra?.ai || (p.tags || []).some((t) => AI_TAG_RE.test(String(t.name || ''))));
       posts = posts.map((p) => ({ ...p, ai: isAiPost(p) }));
       if (aiMode === 'hide') posts = posts.filter((p) => !p.ai);
       else if (aiMode === 'only') posts = posts.filter((p) => p.ai);
