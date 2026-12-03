@@ -1162,6 +1162,8 @@ const server = http.createServer(async (req, res) => {
       const artist = (url.searchParams.get('artist') || '').trim();
       const artistId = (url.searchParams.get('artistId') || '').trim();
       const sort = url.searchParams.get('sort') === 'popular' ? 'popular' : 'new';
+  // P站 翻页锚点：客户端把当前已加载的最小作品 id 传上来，服务端只返回比它更早的
+  const pbefore = String(url.searchParams.get('pbefore') || '').replace(/\D/g, '');
       const rating = url.searchParams.get('rating') || 'all';
       // AI 作品过滤：all=默认全部 / hide=不显示 AI / only=只看 AI
       const aiMode = ['hide', 'only'].includes(url.searchParams.get('ai')) ? url.searchParams.get('ai') : 'all';
@@ -1283,7 +1285,7 @@ const server = http.createServer(async (req, res) => {
               useQ = [useQ, 'score:>=50'].filter(Boolean).join(' ');
             }
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
-            const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId, gmode });
+            const r = await searchSource(source, { q: useQ, page, sort, limit: perSourceLimit, artist, artistId, gmode, beforeId: source === 'pixiv' ? pbefore : '' });
             if (altNote && source !== 'pixiv' && useQ === altQ) r.note = altNote;
             if (sort === 'popular' && source === 'gelbooru' && Array.isArray(r.posts) && r.posts.length) {
               r.posts = r.posts.slice().sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
