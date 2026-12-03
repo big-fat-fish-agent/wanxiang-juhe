@@ -3494,6 +3494,39 @@
 
   /* ------------------------------------------------------------ 启动 */
 
+  /** 版本号比较：1.0.10 > 1.0.9 */
+  function cmpVer(a, b) {
+    const pa = String(a || '').split(/[.\-+_]/).map((x) => parseInt(x, 10) || 0);
+    const pb = String(b || '').split(/[.\-+_]/).map((x) => parseInt(x, 10) || 0);
+    const n = Math.max(pa.length, pb.length);
+    for (let i = 0; i < n; i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d) return d > 0 ? 1 : -1;
+    }
+    return 0;
+  }
+
+  /** 项目库有新版本时，在侧栏「项目库」右边亮一个绿色小提示 */
+  async function checkRepoUpdate() {
+    const badge = $('#repoUpdateBadge');
+    if (!badge) return;
+    try {
+      const [ver, up] = await Promise.all([api('/api/version'), api('/api/update-check')]);
+      if (!up || !up.ok || !up.latest) return;
+      const local = String(ver?.build || '');
+      if (!local || cmpVer(up.latest, local) <= 0) return;
+      badge.hidden = false;
+      badge.textContent = '有更新 ' + up.latest;
+      const link = badge.closest('.nav-item');
+      if (link) {
+        link.title = `项目库有新版本 ${up.latest}（当前 ${local}）：点开仓库下载`;
+        link.dataset.tip = link.title;
+      }
+    } catch {
+      /* 没网 / 代理不通就算了，不打扰用户 */
+    }
+  }
+
   async function boot() {
     applySidebar();
     applyUiScale();
@@ -3513,6 +3546,9 @@
       $('#clearBtn').hidden = false;
     }
     doSearch();
+    // 开机后查一次有没有新版本，之后每 6 小时再查；失败了不吵人
+    checkRepoUpdate();
+    setInterval(checkRepoUpdate, 6 * 3600 * 1000);
   }
 
   window.__wx = { state, checkNewPosts, flushNewPosts, renderCards, openDetail, stepPage, runSpell };

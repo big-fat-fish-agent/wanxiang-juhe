@@ -18,7 +18,7 @@ import {
 } from './lib/sources.mjs';
 import { loginUrl, exchangeCode, appStatus, testRefreshToken, findPixivTag, pixivTagDictSize } from './lib/pixivapp.mjs';
 import { ensureTags, searchTags, topTags, tagStatus, lookupTag, lookupMany, reverseLookup, CATEGORY, groupSummary, listByGroup } from './lib/tags.mjs';
-import { fetchRaw, SourceError, mapPool } from './lib/net.mjs';
+import { fetchRaw, fetchJSON, SourceError, mapPool } from './lib/net.mjs';
 import { invertImage, fetchImage } from './lib/inversion.mjs';
 import { parseGenerationInfo } from './lib/pnginfo.mjs';
 import { stealthInfo } from './lib/stealth.mjs';
@@ -734,6 +734,8 @@ const relaxCache = new Map();
 const searchCache = new Map();
 const SEARCH_CACHE_TTL = 90 * 1000;
 const SEARCH_CACHE_MAX = 300;
+/* 项目库最新版本：成功缓存 6 小时，失败 30 分钟（别每次开页面都去打 GitHub） */
+const updateCache = new Map();
 function searchCacheKey(sp) {
   return [...sp.entries()]
     .sort((a, b) => a[0].localeCompare(b[0]))
@@ -1027,6 +1029,32 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/version' && req.method === 'GET') {
       return sendJSON(res, 200, { build: '1.0.1', node: process.version, cwd: process.cwd() });
+    }
+
+    /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
+    if (pathname === '/api/update-check' && req.method === 'GET') {
+      const hit = updateCache.get('latest');
+      const ttl = hit && hit.ok ? 6 * 3600 * 1000 : 30 * 60 * 1000;
+      if (hit && Date.now() - hit.at < ttl) return sendJSON(res, 200, hit.data);
+      let data;
+      try {
+        const rel = await fetchJSON('https://api.github.com/repos/big-fat-fish-agent/wanxiang-juhe/releases/latest', {
+          timeout: 12000,
+          retries: 0,
+          headers: { Accept: 'application/vnd.github+json' },
+        });
+        data = {
+          ok: true,
+          latest: String(rel.tag_name || '').replace(/^v/i, ''),
+          name: rel.name || '',
+          url: rel.html_url || 'https://github.com/big-fat-fish-agent/wanxiang-juhe/releases',
+          publishedAt: rel.published_at || '',
+        };
+      } catch (e) {
+        data = { ok: false, latest: '', url: '', error: String(e?.message || e) };
+      }
+      updateCache.set('latest', { at: Date.now(), ok: data.ok, data });
+      return sendJSON(res, 200, data);
     }
 
     if (pathname === '/api/status' && req.method === 'GET') {
