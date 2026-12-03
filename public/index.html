@@ -94,6 +94,9 @@
               <li>翻页提速：G站本家后台补 + 后台预取下一页</li>
               <li>P站缩略图降到 360，搜索缓存延长到 5 分钟</li>
               <li>热门改各站 HOT：P站当日榜 / D站 order:rank / G站评分≥50</li>
+              <li>自动刷新默认 1 分钟，右侧齿轮可选 60 / 120 / 300 / 600 秒</li>
+              <li>「最新」排序下，自动刷新出的新图直接插到卡片最前面</li>
+              <li>标签分类写入本地缓存：刷新页面、切回标签页、取消标签后都不会消失</li>
             </ul>
           </div>
           <div class="cl-ver">
@@ -149,7 +152,19 @@
       </div>
       <p class="search-hint">搜索框直接输入 <code>@作者名</code> 回车 = 只看这个作者的作品；也可以点卡片右上角的「同作者」</p>
       <div class="toolbar">
-        <button class="btn ghost small auto-refresh-btn on" id="autoRefreshBtn" title="每 3 分钟自动检查有没有新作品，点一下关掉"><i class="dot"></i>自动刷新</button>
+        <span class="auto-refresh-wrap">
+          <button class="btn ghost small auto-refresh-btn on" id="autoRefreshBtn" title="每 1 分钟自动检查有没有新作品，点一下关掉"><i class="dot"></i>自动刷新</button>
+          <button class="icon-btn gear-btn" id="refreshGearBtn" title="设置自动刷新间隔" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24" class="ico"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+          </button>
+          <div class="refresh-menu" id="refreshMenu" hidden>
+            <div class="rm-title">自动刷新间隔</div>
+            <button class="rm-item" data-ms="60000">60 秒</button>
+            <button class="rm-item" data-ms="120000">120 秒</button>
+            <button class="rm-item" data-ms="300000">300 秒</button>
+            <button class="rm-item" data-ms="600000">600 秒</button>
+          </div>
+        </span>
         <button class="btn ghost small refresh-btn" id="refreshBtn" title="检查有没有新作品"><svg viewBox="0 0 24 24" class="ico"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>刷新</button>
         <select id="ratingSel" title="内容分级">
           <option value="all">全部分级</option>
@@ -709,6 +724,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261204n"></script>
+<script src="/app.js?v=20261204o"></script>
 </body>
 </html>
