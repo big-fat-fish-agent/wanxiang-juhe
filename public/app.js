@@ -330,7 +330,7 @@
       if (pg === undefined) return;
       prefetchBusy.add(pg);
       const hit = cacheGet(pg);
-      if (hit) {
+      if (hit && cacheUsable(hit)) {
         prefetchBusy.delete(pg);
         const hitMin = Math.min(
           ...hit.posts.filter((x) => x.source === 'pixiv').map((x) => Number(x.id) || 0),
@@ -379,8 +379,16 @@
     return Object.values(src).every((s) => !s || s.ok !== false);
   }
 
+  function cacheUsable(data) {
+    if (!data) return false;
+    const src = Object.values(data.sources || {}).filter((x) => x && x.ok);
+    if (!src.length) return false;
+    const filled = src.filter((x) => Number(x.count) > 0).length;
+    return filled >= Math.min(2, src.length);
+  }
+
   function cachePut(page, data) {
-    if (!sourcesAllOk(data)) return;
+    if (!sourcesAllOk(data) || !cacheUsable(data)) return;
     resultCache.set(cacheKeyOf(page), { at: Date.now(), data });
     if (resultCache.size > RESULT_CACHE_MAX) {
       const drop = [...resultCache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 20);
@@ -669,7 +677,7 @@
     // 有缓存就先把图铺出来（点标签 / 取消标签几乎立刻有画面），再去后台刷新
     const cached = cacheGet(page);
     // 翻页时如果预取过，直接用，不再等网络
-    if (cached && append) {
+    if (cached && append && cacheUsable(cached)) {
       applyData(cached, { page, append: true, fromCache: true });
       ensureSeriesInfo();
       return;
