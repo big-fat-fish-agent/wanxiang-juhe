@@ -266,19 +266,9 @@
       ai: state.aiFilter === 'all' ? '' : state.aiFilter,
     });
     // P站 翻页锚点：带上当前已加载的最小 P站 作品 id，服务端只给比它更早的
-    if (page > 1) {
-      let pb = Number(pbOverride) || 0;
-      if (!pb) {
-        const ids = state.posts
-          .filter((p) => p.source === 'pixiv')
-          .map((p) => Number(p.id) || 0)
-          .filter((n) => n > 0);
-        pb = ids.length ? Math.min(...ids) : 0;
-      }
-      if (pb) params.set('pbefore', String(pb));
-      const pcount = state.posts.filter((x) => x.source === 'pixiv').length;
-      if (pcount) params.set('poff', String(pcount));
-    }
+    // P站 偏移：按「页」推进（每页 20 张），不用「已加载数量」——
+    // 一旦某页全是重复图，已加载数量就不涨，会导致后面每页都取同一段。
+    if (page > 1) params.set('poff', String((page - 1) * 20));
     return params;
   }
 
@@ -457,12 +447,9 @@
         const info = (data.sources || {})[k] || {};
         const n = (data.posts || []).filter((x) => x.source === k).length;
         const ok = info.ok !== false && n > 0;
-        const limited = /限流|safebooru/.test(String(info.note || ''));
-        const mark = ok ? '✓' : '✗';
-        const cls = ok ? (limited ? 'warn' : '') : 'bad';
-        const why = info.error ? `：${info.error}` : info.note ? `：${info.note}` : '';
-        const tip = `${SRC_NAME[k]} 这一页 ${ok ? '成功' : '失败'}，返回 ${n} 张${why}`;
-        return `<span class="pill ${cls}" title="${esc(tip)}">${SRC_NAME[k]} ${mark} ${n}</span>`;
+        const why = info.error || info.note || '';
+        const tip = `${SRC_NAME[k]} ${ok ? '加载成功' : '加载失败'} · 这一页返回 ${n} 张${why ? ' · ' + why : ''}`;
+        return `<span class="pill ${ok ? 'good' : 'bad'}" title="${esc(tip)}">${SRC_NAME[k]} ${ok ? '加载完成' : '加载失败'}</span>`;
       })
       .join('');
     $('#statusline').innerHTML = `${cachedPill}${perSrc}${pills}${notePills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
