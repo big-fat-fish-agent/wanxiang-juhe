@@ -754,7 +754,13 @@
     // 默认不清缓存（cacheAutoClear 默认 false），只有用户显式打开才清
     if (state.cacheAutoClear) {
       try {
-        navigator.sendBeacon('/api/cache/clear');
+        // keepalive 让请求在页面关闭后继续跑完（sendBeacon 遇到大目录清理容易被掐）
+        fetch('/api/cache/clear', { method: 'POST', keepalive: true }).catch(() => {});
+      } catch {
+        /* 忽略 */
+      }
+      try {
+        resultCache.clear();
       } catch {
         /* 忽略 */
       }
@@ -765,6 +771,13 @@
       /* 忽略 */
     }
   });
+
+  // 启动就把「关闭网页自动清缓存」同步到内存，避免非设置页关闭时开关失效
+  api('/api/settings')
+    .then((d) => {
+      state.cacheAutoClear = d?.config?.cacheAutoClear === true;
+    })
+    .catch(() => {});
 
   function applyDensity() {    document.body.classList.toggle('dense', state.density === 'dense');
     document.body.classList.toggle('comfort', state.density === 'comfort');
@@ -2909,7 +2922,16 @@
       if (pixCkVal) patch.pixiv.cookie = /^PHPSESSID=/.test(pixCkVal) ? pixCkVal : 'PHPSESSID=' + pixCkVal;
 
       const data = await api('/api/settings', { method: 'POST', body: JSON.stringify(patch) });
-      toast(data.restartRequired ? '已保存，代理变更需重启服务' : '设置已保存');
+      state.cacheAutoClear = patch.cacheAutoClear;
+      toast(
+        patch.cacheAutoClear
+          ? data.restartRequired
+            ? '已保存（关闭网页时会清图片缓存），代理变更需重启服务'
+            : '已保存，关闭网页时会清图片缓存'
+          : data.restartRequired
+            ? '已保存，代理变更需重启服务'
+            : '设置已保存'
+      );
       await loadSettings(); // 刷新占位符，让“已保存”状态立即可见
       refreshStatus();
     } catch (err) {
@@ -3797,7 +3819,9 @@
         btn.disabled = false;
       }
     });
-    $('#clearCacheBtn').addEventListener('click', async () => {
+    $('#saveSettings')?.addEventListener('click', () => { saveSettings(); });
+
+  $('#clearCacheBtn').addEventListener('click', async () => {
       const btn = $('#clearCacheBtn');
       btn.disabled = true;
       try {
