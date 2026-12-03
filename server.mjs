@@ -729,6 +729,18 @@ function openInDefaultBrowser(url) {
    决定按查询记住，保证翻页时口径一致 */
 const relaxCache = new Map();
 
+/* 搜索结果内存缓存：同一组查询 90 秒内直接返回，
+   这样来回点标签、关掉再点回来、退回首页时都不用重新等源站 */
+const searchCache = new Map();
+const SEARCH_CACHE_TTL = 90 * 1000;
+const SEARCH_CACHE_MAX = 300;
+function searchCacheKey(sp) {
+  return [...sp.entries()]
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([k, v]) => k + '=' + v)
+    .join('&');
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || '127.0.0.1'}`);
   const pathname = decodeURIComponent(url.pathname);
@@ -1073,6 +1085,14 @@ const server = http.createServer(async (req, res) => {
       const sources = requested.filter((s) => conf.sources[s] !== false);
       const started = Date.now();
 
+      // 同一组查询直接吃内存缓存（90 秒），避免来回点标签时反复等源站
+      const noCache = url.searchParams.get('nocache') === '1';
+      const cacheKey = searchCacheKey(url.searchParams);
+      const cacheHit = noCache ? null : searchCache.get(cacheKey);
+      if (cacheHit && Date.now() - cacheHit.at < SEARCH_CACHE_TTL) {
+        return sendJSON(res, 200, { ...cacheHit.data, cached: true });
+      }
+
       // 中文/日文关键词 → 英文标签，供 G/D 站使用（P站仍用原文）
       let altQ = q;
       let altNote = '';
@@ -1212,7 +1232,7 @@ const server = http.createServer(async (req, res) => {
           skipped: r.skipped || false,
         };
       }
-      return sendJSON(res, 200, {
+      const payload = {
         posts,
         page,
         hasMore: results.some((r) => r.hasMore),
@@ -1222,7 +1242,10 @@ const server = http.createServer(async (req, res) => {
         relaxed,
         strictCount,
         matchedTags: ftags,
-      });
+      };
+      if (searchCache.size > SEARCH_CACHE_MAX) searchCache.clear();
+      if (!noCache) searchCache.set(cacheKey, { at: Date.now(), data: payload });
+      return sendJSON(res, 200, payload);
     }
 
     if (pathname === '/api/detail' && req.method === 'GET') {

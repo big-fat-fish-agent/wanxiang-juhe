@@ -293,6 +293,116 @@
     doSearch();
   }
 
+  /* 搜索结果缓存：点标签、取消标签、回主页时先把上次的结果铺出来，再偷偷刷新 */
+  const resultCache = new Map(); // key -> { at, data }
+  const RESULT_CACHE_TTL = 10 * 60 * 1000; // 10 分钟后算过期
+  const RESULT_CACHE_MAX = 60;
+  function cacheKeyOf(page) {
+    return page + '|' + searchParams(page).toString();
+  }
+  function cacheGet(page) {
+    const k = cacheKeyOf(page);
+    const hit = resultCache.get(k);
+    if (!hit) return null;
+    if (Date.now() - hit.at > RESULT_CACHE_TTL) {
+      resultCache.delete(k);
+      return null;
+    }
+    return hit.data;
+  }
+  function cachePut(page, data) {
+    resultCache.set(cacheKeyOf(page), { at: Date.now(), data });
+    if (resultCache.size > RESULT_CACHE_MAX) {
+      const drop = [...resultCache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 20);
+      for (const [k] of drop) resultCache.delete(k);
+    }
+  }
+  function cacheClear() {
+    resultCache.clear();
+  }
+
+  /** 把一份结果铺到界面上：缓存快照和刚抓回来的新结果都走这里 */
+  function applyData(data, { page, append, fromCache = false, beforeCards = 0 }) {
+    state.page = page;
+    if (append) {
+      // 翻页时可能和上一页重叠（源站结果有插入/删除），按 uid 去重，避免同一张图出现两次
+      const seen = new Set(state.posts.map((p) => p.uid));
+      state.posts = state.posts.concat((data.posts || []).filter((p) => !seen.has(p.uid)));
+    } else {
+      state.posts = data.posts || [];
+    }
+    state.hasMore = Boolean(data.hasMore);
+
+    const failedList = Object.entries(data.sources || {})
+      .filter(([, v]) => !v.ok)
+      .map(([k, v]) => ({
+        key: k,
+        label: SRC[k]?.label || k,
+        text: (v.error || v.note || '失败') + (v.hint ? ' · ' + v.hint : ''),
+        hint: v.hint || '',
+      }));
+    // 只有一两个源失败时直接把原因写出来，省得去猜；多个失败就收成一个药丸
+    const failed = failedList.map((x) => x.label + '：' + x.text);
+    const pills = failedList.length
+      ? failedList.length <= 2
+        ? failedList
+            .map(
+              (x) => `<span class="pill bad" title="${esc(x.text)}">${esc(x.label)}：${esc(x.text.slice(0, 46))}${x.text.length > 46 ? '…' : ''}</span>`
+            )
+            .join('')
+        : `<span class="pill bad" title="${esc(failed.join('\n'))}">${failedList.length} 个源失败</span>`
+      : '';
+    const endMark = state.hasMore ? '' : ' · 已到底';
+    // 同时满足的太少（或放宽模式下补了不少）：给个可点的说明
+    const picked = filterTags().length;
+    let relaxPill = '';
+    if (data.relaxed) {
+      relaxPill = '<span class="pill warn" title="当前显示的是「满足任一标签」的结果，同时满足多个标签的排在前面">已放宽：满足任一标签</span>';
+    } else if (picked >= 2 && Number(data.strictCount || 0) < 24) {
+      relaxPill = `<button class="pill warn" id="relaxBtn" title="同时满足这几个标签的只有 ${data.strictCount || 0} 张，点一下改成「满足任一标签」继续刷">只有 ${data.strictCount || 0} 张同时满足 · 点此放宽</button>`;
+    }
+    const cachedPill = fromCache ? '<span class="pill">缓存 · 正在刷新</span>' : '';
+    $('#statusline').innerHTML = `${cachedPill}${pills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
+    const rb = $('#relaxBtn');
+    if (rb) {
+      rb.addEventListener('click', () => {
+        state.relaxAny = true;
+        state.page = 0;
+        state.posts = [];
+        doSearch();
+      });
+    }
+
+    const allFailed = Object.values(data.sources || {}).every((v) => !v.ok);
+    if (allFailed && !fromCache) {
+      const why = Object.values(data.sources || {}).map((v) => v.error || v.note).filter(Boolean)[0] || '';
+      toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
+    }
+    renderCards($('#grid'), state.posts);
+    $('#empty').hidden = state.posts.length > 0;
+    // 选了多个分类标签却没结果：提示是"条件太严"，不是"没连上"
+    if (!state.posts.length && filterTags().length) {
+      $('#empty').innerHTML =
+        `<b>没有同时满足这 ${filterTags().length} 个标签的作品</b>` +
+        '<span>标签是「且」的关系，去掉一两个再试；D站匿名账号最多同时用 2 个标签。</span>';
+    }
+    $('#loadMoreBtn').hidden = !state.hasMore;
+    updateGridEnd();
+    renderQuickTags(!state.q);
+    renderFilterBar();
+    updateSearchLimit();
+    if (state.q) pushRecent(state.q);
+    // 这一页几乎没进新卡片（筛选把结果筛掉了），自动再翻一页
+    if (append && state.hasMore) {
+      const added = cardCount() - beforeCards;
+      if (added >= gridCols()) state.fillBudget = 0; // 正常加载，额度重置
+      // 哨兵还停在可视范围内（说明没铺满屏幕），继续往下翻
+      const sent = $('#scrollSentinel');
+      const stillVisible = sent && sent.getBoundingClientRect().top < window.innerHeight + 900;
+      if (added < gridCols() || stillVisible) scheduleFill();
+    }
+  }
+
   async function doSearch({ append = false } = {}) {
     // 搜索条件变了（关键词或筛选）就强制回到第 1 页，避免把新条件的结果接在旧结果后面
     const qNow = effectiveQuery();
@@ -301,6 +411,12 @@
       append = false;
     }
     if (state.loading) return;
+
+    const page = append ? state.page + 1 : 1;
+    // 有缓存就先把图铺出来（点标签 / 取消标签几乎立刻有画面），再去后台刷新
+    const cached = !append ? cacheGet(page) : null;
+    if (cached) applyData(cached, { page, append: false, fromCache: true });
+
     state.loading = true;
     // 卡死保护：万一请求一直不回来，别让界面无限转圈
     const watchdog = setTimeout(() => {
@@ -311,96 +427,27 @@
       try { toast('这次加载卡住了，已自动恢复；再滑一下或点「加载下一页」重试', 6000); } catch { /* 忽略 */ }
     }, 100000);
     const beforeCards = cardCount();
-    const page = append ? state.page + 1 : 1;
     if (!append) state.fillBudget = 0;
-    const statusEl = $('#statusline');
+    // 没有缓存可以铺的时候给个「搜索中」，免得点了标签像没反应
+    if (!append && !cached) $('#statusline').innerHTML = '<span class="pill">搜索中…</span>';
     $('#loadMoreBtn').disabled = true;
 
     try {
       // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
       const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(60000) });
-      state.page = page;
-      if (append) {
-        // 翻页时可能和上一页重叠（源站结果有插入/删除），按 uid 去重，避免同一张图出现两次
-        const seen = new Set(state.posts.map((p) => p.uid));
-        state.posts = state.posts.concat((data.posts || []).filter((p) => !seen.has(p.uid)));
-      } else {
-        state.posts = data.posts;
-      }
-      state.hasMore = Boolean(data.hasMore);
-
-      const failedList = Object.entries(data.sources || {})
-        .filter(([, v]) => !v.ok)
-        .map(([k, v]) => ({
-          key: k,
-          label: SRC[k]?.label || k,
-          text: (v.error || v.note || '失败') + (v.hint ? ' · ' + v.hint : ''),
-          hint: v.hint || '',
-        }));
-      // 只有一两个源失败时直接把原因写出来，省得去猜；多个失败就收成一个药丸
-      const failed = failedList.map((x) => x.label + '：' + x.text);
-      const pills = failedList.length
-        ? failedList.length <= 2
-          ? failedList
-              .map(
-                (x) => `<span class="pill bad" title="${esc(x.text)}">${esc(x.label)}：${esc(x.text.slice(0, 46))}${x.text.length > 46 ? '…' : ''}</span>`
-              )
-              .join('')
-          : `<span class="pill bad" title="${esc(failed.join('\n'))}">${failedList.length} 个源失败</span>`
-        : '';
-      const endMark = state.hasMore ? '' : ' · 已到底';
-      // 同时满足的太少（或放宽模式下补了不少）：给个可点的说明
-      const picked = filterTags().length;
-      let relaxPill = '';
-      if (data.relaxed) {
-        relaxPill = '<span class="pill warn" title="当前显示的是「满足任一标签」的结果，同时满足多个标签的排在前面">已放宽：满足任一标签</span>';
-      } else if (picked >= 2 && Number(data.strictCount || 0) < 24) {
-        relaxPill = `<button class="pill warn" id="relaxBtn" title="同时满足这几个标签的只有 ${data.strictCount || 0} 张，点一下改成「满足任一标签」继续刷">只有 ${data.strictCount || 0} 张同时满足 · 点此放宽</button>`;
-      }
-      statusEl.innerHTML = `${pills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
-      const rb = $('#relaxBtn');
-      if (rb) {
-        rb.addEventListener('click', () => {
-          state.relaxAny = true;
-          state.page = 0;
-          state.posts = [];
-          doSearch();
-        });
-      }
-
-      const allFailed = Object.values(data.sources || {}).every((v) => !v.ok);
-      if (allFailed) {
-        const why = Object.values(data.sources || {}).map((v) => v.error || v.note).filter(Boolean)[0] || '';
-        toast('三个源都没抓到（' + why + '）：检查代理是否开着，或到「设置 → 网络 / 代理」重新检测', 7000);
-      }
-      renderCards($('#grid'), state.posts);
-      $('#empty').hidden = state.posts.length > 0;
-      // 选了多个分类标签却没结果：提示是"条件太严"，不是"没连上"
-      if (!state.posts.length && filterTags().length) {
-        $('#empty').innerHTML =
-          `<b>没有同时满足这 ${filterTags().length} 个标签的作品</b>` +
-          '<span>标签是「且」的关系，去掉一两个再试；D站匿名账号最多同时用 2 个标签。</span>';
-      }
-      $('#loadMoreBtn').hidden = !state.hasMore;
-      updateGridEnd();
-      renderQuickTags(!state.q);
-      renderFilterBar();
-      updateSearchLimit();
-      if (state.q) pushRecent(state.q);
-      // 这一页几乎没进新卡片（筛选把结果筛掉了），自动再翻一页
-      if (append && state.hasMore) {
-        const added = cardCount() - beforeCards;
-        if (added >= gridCols()) state.fillBudget = 0; // 正常加载，额度重置
-        // 哨兵还停在可视范围内（说明没铺满屏幕），继续往下翻
-        const sent = $('#scrollSentinel');
-        const stillVisible = sent && sent.getBoundingClientRect().top < window.innerHeight + 900;
-        if (added < gridCols() || stillVisible) scheduleFill();
-      }
+      if (!append) cachePut(page, data);
+      applyData(data, { page, append, fromCache: false, beforeCards });
     } catch (err) {
       const msg = err.network ? `${err.message}` : `搜索失败：${err.message}`;
       const hint = err.hint ? `<span class="pill">${esc(err.hint)}</span>` : '';
-      statusEl.innerHTML = `<span class="pill bad">${esc(msg)}</span>${hint}`;
-      toast('搜索失败：' + err.message);
+      if (!cached) {
+        $('#statusline').innerHTML = `<span class="pill bad">${esc(msg)}</span>${hint}`;
+        toast('搜索失败：' + err.message);
+      } else {
+        // 缓存已经铺上了，刷新失败就别清屏，提示一句就行
+        $('#statusline').innerHTML =
+          `<span class="pill">缓存</span><span class="pill bad">刷新失败：${esc(err.message)}</span>${hint}`;
+      }
     } finally {
       clearTimeout(watchdog);
       state.loading = false;
@@ -414,7 +461,6 @@
     if (!append) ensureRows(5).then(() => ensureSeriesInfo());
     else ensureSeriesInfo();
   }
-
   /** 到底了就说清楚：没结果 / 就这么多 / 放宽后也就这些 */
   function updateGridEnd() {
     const el = $('#gridEnd');
@@ -2929,7 +2975,8 @@
     btn.classList.add('busy');
     btn.disabled = true;
     try {
-      const data = await api('/api/search?' + searchParams(1));
+      cacheClear(); // 手动刷新不吃缓存
+      const data = await api('/api/search?' + searchParams(1) + '&nocache=1');
       const existing = new Set(state.posts.map((p) => p.uid));
       const fresh = (data.posts || []).filter((p) => !existing.has(p.uid));
       if (!fresh.length) {
@@ -2958,7 +3005,7 @@
     const atTop = window.scrollY < 240;
     state.refreshing = true;
     try {
-      const data = await api('/api/search?' + searchParams(1));
+      const data = await api('/api/search?' + searchParams(1) + '&nocache=1');
       state.lastRefresh = { at: Date.now(), fetched: (data.posts||[]).length, atTop };
       const existing = new Set(state.posts.map((p) => p.uid));
       const fresh = (data.posts || []).filter((p) => !existing.has(p.uid));
