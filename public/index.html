@@ -99,6 +99,7 @@
               <li>设置页「保存设置」移到「过滤」下面，并补上点击绑定（之前点了没反应）</li>
               <li>「关闭网页时自动清空」真正生效：保存后立即更新内存、启动就同步开关、关页用 keepalive 请求清缓存</li>
               <li>翻页不再拿到「只有 G站」的残缺缓存页：有源失败的页不写缓存，旧缓存作废</li>
+              <li>P站 图床可选第三方镜像：设置里新增「图片走 i.pixiv.re」开关（实测比官方 pximg 慢，仅在 pximg 被限流时用）</li>
               <li>翻页时只要有一个开启的站没回来，就自动重试一次并提示（应对源站限流）</li>
               <li>预取改成「首屏 5 页、翻页后只补 2 页」，每页间隔 400ms，避免和翻页抢请求触发限流</li>
               <li>图床：各站用各自最快的域名（P站 i.pximg.net、D站 cdn.donmai.us、G站 img*.gelbooru.com），失败自动切备用域名；图片并发 12→24</li>
@@ -467,6 +468,7 @@
                   <textarea id="cfgPixCookie" rows="2" placeholder="一般不用填；只是 R18 图下载不稳时兜底。可直接粘 PHPSESSID=... 那一串"></textarea>
                   <span class="key-row"><span class="key-state" id="cfgPixCookieState">未设置</span><button type="button" class="link-btn clear-key" data-clear="pixiv.cookie" hidden>清除</button></span>
                 </label>
+                <label class="check"><input type="checkbox" id="cfgPixivMirror" /> 图片走第三方镜像 i.pixiv.re（官方 pximg 被限流时用；实测慢很多）</label>
                 <details class="howto">
                   <summary>怎么拿到 PHPSESSID？</summary>
                   <ol>
