@@ -1026,7 +1026,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.0', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.1', node: process.version, cwd: process.cwd() });
     }
 
     if (pathname === '/api/status' && req.method === 'GET') {

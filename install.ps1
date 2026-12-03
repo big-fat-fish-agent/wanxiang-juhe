@@ -1,4 +1,4 @@
-﻿<#
+<#
   万象聚合 —— 安装脚本
   用法：安装.bat（推荐）或
         powershell -ExecutionPolicy Bypass -File install.ps1 [-Target "D:\某处"] [-NoShortcut] [-NoLaunch] [-NoAutostart]
@@ -183,7 +183,7 @@ if (-not $NoShortcut) {
 }
 New-Item -Path $regPath -Force | Out-Null
 Set-ItemProperty -Path $regPath -Name DisplayName -Value '万象聚合'
-Set-ItemProperty -Path $regPath -Name DisplayVersion -Value '1.0.0'
+Set-ItemProperty -Path $regPath -Name DisplayVersion -Value '1.0.1'
 Set-ItemProperty -Path $regPath -Name Publisher -Value 'local'
 Set-ItemProperty -Path $regPath -Name InstallLocation -Value $Target
 Set-ItemProperty -Path $regPath -Name InstallMode -Value $(if ($inPlace) { 'portable' } else { 'copy' })
