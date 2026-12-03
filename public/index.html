@@ -83,82 +83,45 @@
 
     <div class="side-foot">
       <div class="changelog" id="changelog">
-        <button type="button" class="changelog-btn" id="changelogBtn" title="悬停查看最近三个版本的更新">更新说明</button>
+        <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
           <div class="cl-ver">
             <b>1.0.7</b>
             <ul>
-              <li>修复：P站「测试连接」误报（改用 App API 验证）</li>
-              <li>不填 token 也能测当前会话</li>
-              <li>三站测试统一：有 API 走 API，没 API 走 Cookie，提示写明走哪条</li>
-              <li>翻页提速：G站本家改后台补，点「加载下一页」约 0.6 秒出新卡片</li>
-              <li>后台预取下一页；缩略图代理并发上限 12</li>
+              <li>P站首页改用「最新作品」，不再是一整天的排行榜</li>
+              <li>三站测试连接统一：有 API 走 API，没 API 走 Cookie</li>
+              <li>G站不再自动降级 safebooru，会等本家（最多 20 秒）</li>
+              <li>翻页提速：G站本家后台补 + 后台预取下一页</li>
             </ul>
           </div>
           <div class="cl-ver">
             <b>1.0.6</b>
             <ul>
-              <li>修复：P站首页不再用一整天的排行榜，改用真正的最新作品</li>
-              <li>P站新图会和三站一起按发布时间排在最上面</li>
+              <li>修复 P站 首页一直同一批图（停在 11 月 30 号）</li>
+              <li>最新 = 发布时间倒序，三站按时间混合</li>
             </ul>
           </div>
           <div class="cl-ver">
             <b>1.0.5</b>
             <ul>
-              <li>G站不再自动降级 safebooru，会等 gelbooru 本家（最多 20 秒）</li>
-              <li>只选 G站 / 点分类也分段：先全年龄，再补本家</li>
+              <li>G站普通请求不再偷偷换 safebooru</li>
+              <li>只选 G站 / 点分类也会先全年龄再补本家</li>
             </ul>
           </div>
           <div class="cl-ver">
             <b>1.0.4</b>
             <ul>
-              <li>修复：合并顺序按「最新=发布时间 / 最热=热度」，不再轮流交替</li>
-              <li>修复：不显示 AI 会真正删掉已加载的 AI 卡片</li>
-              <li>修复：只看 AI 改为按 AI 标签重新搜索并自动补页</li>
-              <li>修复：连不上立即重试 5 次（每次 20 秒），不再跳过 5 分钟</li>
-              <li>修复：自动刷新 / 刷新按钮点了没反应</li>
+              <li>合并顺序按时间 / 热度，不再轮流交替</li>
+              <li>不显示 AI 会真正删掉卡片；只看 AI 按标签重新搜</li>
+              <li>连不上改为 20 秒 × 5 次重试</li>
+              <li>修复自动刷新 / 刷新按钮点了没反应</li>
             </ul>
           </div>
           <div class="cl-ver">
             <b>1.0.3</b>
             <ul>
-              <li>顶栏新增 AI 三联开关：不显示 AI / 默认 / 只看 AI</li>
-              <li>P站按官方标记、G/D 站按标签识别 AI 作品</li>
-              <li>默认模式仍是全部作品，步进分段加载保持不变</li>
-              <li>修复：后续加载的卡片按「最新/热门」插回正确位置，不再一堆 P站 挤在最上面</li>
-              <li>修复：自动刷新开关能关掉了，刷新按钮也能手动刷新了</li>
-              <li>AI 过滤时自动往后翻页补卡片（满 100 张或翻到底为止），刷新后同样会补</li>
-              <li>AI 过滤不再占用状态栏，加载进度条照常显示</li>
-              <li>「只看 AI」会直接按 AI 标签重新搜索（遵循最新/热度），不再只筛已有卡片</li>
-              <li>「不显示 AI」会把已加载的 AI 卡片真正删掉，只留非 AI 作品</li>
-              <li>分段加载改成按「最新=发布时间 / 最热=热度」排序，后到的卡片插回正确位置（不再轮流交替）</li>
-              <li>失败不再「跳过 5 分钟」：每次最多等 20 秒，自动重试 5 次，全失败才提示连接失败</li>
-            </ul>
-          </div>
-          <div class="cl-ver">
-            <b>1.0.2</b>
-            <ul>
-              <li>分段加载：三站谁先回来谁先上图，不用等齐</li>
-              <li>G站先出 safebooru（全年龄），再慢慢补 gelbooru 本家</li>
-              <li>翻页（第 2 页起）也分段，G站每页都会补本家</li>
-              <li>标签分类常驻显示，不用等搜索加载完</li>
-              <li>全部加载完提示「完全加载完成」</li>
-              <li>侧栏这里加了更新说明（就是你现在看到的）</li>
-            </ul>
-          </div>
-          <div class="cl-ver">
-            <b>1.0.1</b>
-            <ul>
-              <li>点标签 / 取消标签优先吃缓存（10 分钟），回主页约 10ms</li>
-              <li>侧栏「项目库」有新版会亮绿标，点开是覆盖更新步骤</li>
-              <li>G站变慢时不再拖累整页，自动切 safebooru</li>
-            </ul>
-          </div>
-          <div class="cl-ver">
-            <b>1.0.0</b>
-            <ul>
-              <li>第一个正式版：P站 / G站 / D站 聚合搜索、标签分类、AItag 词库</li>
-              <li>作者模式、图片反推、魔法解析、收藏夹、提示词工作台</li>
+              <li>顶栏新增 AI 三联开关（不显示 / 默认 / 只看）</li>
+              <li>AI 提示不再占用状态栏</li>
             </ul>
           </div>
         </div>
@@ -744,6 +707,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261204j"></script>
+<script src="/app.js?v=20261204k"></script>
 </body>
 </html>
