@@ -450,7 +450,15 @@
       relaxPill = `<button class="pill warn" id="relaxBtn" title="同时满足这几个标签的只有 ${data.strictCount || 0} 张，点一下改成「满足任一标签」继续刷">只有 ${data.strictCount || 0} 张同时满足 · 点此放宽</button>`;
     }
     const cachedPill = fromCache ? '<span class="pill">缓存 · 正在刷新</span>' : '';
-    $('#statusline').innerHTML = `${cachedPill}${pills}${notePills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
+    const perSrc = ['pixiv', 'danbooru', 'gelbooru']
+      .filter((k) => state.sources.has(k))
+      .map((k) => {
+        const n = (data.posts || []).filter((x) => x.source === k).length;
+        const tag = k === 'pixiv' ? 'P' : k === 'danbooru' ? 'D' : 'G';
+        return `<span class="pill ${n ? '' : 'bad'}" title="这一页 ${tag} 站返回 ${n} 张">${tag}${n}</span>`;
+      })
+      .join('');
+    $('#statusline').innerHTML = `${cachedPill}${perSrc}${pills}${notePills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
     const rb = $('#relaxBtn');
     if (rb) {
       rb.addEventListener('click', () => {
@@ -2870,6 +2878,8 @@
       const v = await api('/api/version');
       const el = $('#buildStamp');
       if (el) el.textContent = '构建 ' + v.build + ' · ' + (v.cwd || '');
+    const tag = document.getElementById('buildTag');
+    if (tag) tag.textContent = 'v' + v.build;
     } catch {
       /* 旧版服务没有这个接口 */
     }
@@ -4126,6 +4136,13 @@
         return;
       }
       const local = String(ver?.build || '');
+    const tagEl = document.getElementById('buildTag');
+    if (tagEl) {
+      const src = document.querySelector('script[src*="app.js"]')?.src || '';
+      const asset = (src.match(/[?&]v=([^&]+)/) || [])[1] || '';
+      tagEl.textContent = 'v' + local + (asset ? ' · ' + asset : '');
+      tagEl.title = '服务端构建 ' + local + ' · 前端资源 ' + (asset || '未带版本');
+    }
       state.updateInfo = {
         latest: up.latest,
         local,
