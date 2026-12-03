@@ -1069,6 +1069,8 @@
     const sig = JSON.stringify({
       g: (catCache?.groups || []).map((g) => [g.id, g.title, (g.tags || []).length]),
       c: (state.customTags || []).map((t) => t.en),
+      // 自定 P站 标签列表本身也要进签名，否则「删除」后签名没变、界面不重绘（看起来删不掉）
+      pt: (state.pixivTags || []).map((t) => t.tag || t).filter(Boolean),
       p: (state.pixivSel || []).slice().sort(),
     });
     if (sig === catSig && box.childElementCount) {
@@ -1111,10 +1113,26 @@
           </div>`
         )
         .join('');
-    $$('.cat-tag', box).forEach((b) =>
-      b.addEventListener('click', (e) => {
-        if (e.target.closest('.untag')) return;
-        // 词库标签：只作用于 G/D；选它就清掉 P站 那边的选择
+    // 事件委托：整块只挂一次监听，避免 innerHTML 重绘后按钮丢事件（表现就是「删不掉」）
+    if (!box.__wxCatBound) {
+      box.__wxCatBound = true;
+      box.addEventListener('click', (e) => {
+        const un = e.target.closest('.untag');
+        if (un) {
+          e.preventDefault();
+          e.stopPropagation();
+          const chip = un.closest('.cat-tag');
+          if (!chip) return;
+          if (chip.dataset.group === 'pixiv') removePixivTag(chip.dataset.tag);
+          else changeCustomTag(chip.dataset.en || '', 'remove');
+          return;
+        }
+        const b = e.target.closest('.cat-tag');
+        if (!b) {
+          const add = e.target.closest('.cat-add');
+          if (add) openTagPicker(add.dataset.add === 'pixiv' ? 'pixiv' : 'index');
+          return;
+        }
         if (b.dataset.en) {
           const wantOn = !b.classList.contains('selected');
           const cur = new Set(state.tagSel.custom || []);
@@ -1133,22 +1151,8 @@
           return;
         }
         toggleTag(b.dataset.group, b.dataset.mode, b.dataset.tag);
-      })
-    );
-    $$('.untag', box).forEach((x) =>
-      x.addEventListener('click', (e) => {
-        e.stopPropagation();
-        const chip = x.closest('.cat-tag');
-        if (chip?.dataset.group === 'pixiv') {
-          removePixivTag(chip.dataset.tag);
-          return;
-        }
-        changeCustomTag(chip?.dataset.en || '', 'remove');
-      })
-    );
-    $$('.cat-add', box).forEach((btn) =>
-      btn.addEventListener('click', () => openTagPicker(btn.dataset.add === 'pixiv' ? 'pixiv' : 'index'))
-    );
+      });
+    }
     requestAnimationFrame(() => trimCatRows(box));
     setTimeout(() => trimCatRows(box), 120);
     if (!window.__catResizeBound) {
