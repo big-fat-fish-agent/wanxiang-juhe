@@ -431,6 +431,7 @@
       p.set('sources', src);
       if (gmode) p.set('gmode', gmode);
       else p.delete('gmode');
+      if (state.forceFresh) p.set('nocache', '1');
       return '/api/search?' + p.toString();
     };
     const jobs = [];
@@ -455,6 +456,7 @@
     const startedAt = Date.now();
     const paint = (initial = false) => {
       state.page = page;
+      acc.posts = mixPosts(acc.posts);
       state.posts = acc.posts;
       state.hasMore = acc.hasMore;
       // 第一帧别把旧卡片清空：等第一个源回来再换，避免白屏一闪
@@ -507,7 +509,7 @@
       })
     );
     cachePut(page, {
-      posts: acc.posts,
+      posts: acc.posts, // 已按 sort 混排
       page,
       hasMore: acc.hasMore,
       sources: acc.sources,
@@ -582,6 +584,8 @@
       state.loading = false;
       $('#loadMoreBtn').disabled = false;
       // 加载期间用户又点了筛选/搜索：现在补跑
+      // 手动刷新的「不吃缓存」标记在这一轮真正跑完后清掉
+      state.forceFresh = false;
       if (state.pendingSearch) {
         state.pendingSearch = false;
         setTimeout(() => doSearch(), 0);
@@ -1430,6 +1434,35 @@
     if (state.aiFilter === 'only') return isAiPost(p);
     if (state.aiFilter === 'hide') return !isAiPost(p);
     return true;
+  }
+
+  /** 按当前排序在每个源内部排好，再轮流交错，保证后续加载进来的卡片也落在正确位置 */
+  function cmpPosts(a, b) {
+    if (state.sort === 'popular') return (b.favorites || b.score || 0) - (a.favorites || a.score || 0);
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  }
+  function mixPosts(posts) {
+    const buckets = new Map();
+    for (const p of posts) {
+      if (!buckets.has(p.source)) buckets.set(p.source, []);
+      buckets.get(p.source).push(p);
+    }
+    for (const arr of buckets.values()) arr.sort(cmpPosts);
+    const arrs = [...buckets.values()];
+    const out = [];
+    let i = 0;
+    let alive = true;
+    while (alive) {
+      alive = false;
+      for (const a of arrs) {
+        if (i < a.length) {
+          out.push(a[i]);
+          alive = true;
+        }
+      }
+      i += 1;
+    }
+    return out;
   }
 
   function renderCards(container, posts, opts = {}) {
@@ -3116,19 +3149,17 @@
     btn.classList.add('busy');
     btn.disabled = true;
     try {
-      cacheClear(); // 手动刷新不吃缓存
-      const data = await api('/api/search?' + searchParams(1) + '&nocache=1');
-      const existing = new Set(state.posts.map((p) => p.uid));
-      const fresh = (data.posts || []).filter((p) => !existing.has(p.uid));
-      if (!fresh.length) {
-        toast(data.posts?.length ? '没有新作品' : '没抓到内容，检查网络或代理');
+      cacheClear(); // 手动刷新不吃任何缓存
+      state.forceFresh = true;
+      if (state.loading) {
+        // 正在跑的那轮先掐掉，改成刷新
+        try { state.searchAbort?.abort(); } catch { /* 忽略 */ }
+        state.pendingSearch = true;
+        toast('正在刷新…');
         return;
       }
-      state.posts = fresh.concat(state.posts);
-      renderCards($('#grid'), state.posts);
-      $('#newPill').hidden = true;
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      toast(`刷到 ${fresh.length} 张新作品`);
+      await doSearch();
+      toast('已刷新');
     } catch (err) {
       toast('刷新失败：' + err.message);
     } finally {
@@ -3386,6 +3417,17 @@
     $('#updateClose')?.addEventListener('click', () => ($('#updateMask').hidden = true));
     $('#updateMask')?.addEventListener('click', (e) => { if (e.target.id === 'updateMask') $('#updateMask').hidden = true; });
     $('#checkUpdateBtn')?.addEventListener('click', () => checkRepoUpdate({ manual: true }));
+    // 自动刷新开关 / 手动刷新 / 「有新作品」胶囊：之前漏了绑定，点了没反应
+    $('#autoRefreshBtn')?.addEventListener('click', () => setAutoRefresh(!state.autoRefresh));
+    $('#refreshBtn')?.addEventListener('click', () => manualRefresh());
+    $('#newPill')?.addEventListener('click', () => {
+      if (!state.pendingNew?.length) return;
+      state.posts = state.pendingNew.concat(state.posts);
+      state.pendingNew = [];
+      renderCards($('#grid'), state.posts);
+      $('#newPill').hidden = true;
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
     // AI 作品三联开关（不显示 AI / 默认 / 只看 AI）：本地即时过滤，不重新拉图
     $('#aiSwitch')?.addEventListener('click', (e) => {
       const b = e.target.closest('button[data-ai]');
