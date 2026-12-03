@@ -303,7 +303,7 @@
   const RESULT_CACHE_TTL = 10 * 60 * 1000; // 10 分钟后算过期
   const RESULT_CACHE_MAX = 60;
   // 缓存结构变了就改这个版本号，旧缓存自动作废（比如给结果加了 ai 标记）
-  const RESULT_CACHE_VERSION = 'v2-ai';
+  const RESULT_CACHE_VERSION = 'v3-ai' // v3：旧缓存可能缺源，直接作废;
   function cacheKeyOf(page) {
     return RESULT_CACHE_VERSION + '|' + page + '|' + searchParams(page).toString();
   }
@@ -317,7 +317,15 @@
     }
     return hit.data;
   }
+  // 有源失败就不写缓存：否则之后翻页会拿到「只有 G站」的残缺页
+  function sourcesAllOk(data) {
+    const src = data && data.sources;
+    if (!src) return true;
+    return Object.values(src).every((s) => !s || s.ok !== false);
+  }
+
   function cachePut(page, data) {
+    if (!sourcesAllOk(data)) return;
     resultCache.set(cacheKeyOf(page), { at: Date.now(), data });
     if (resultCache.size > RESULT_CACHE_MAX) {
       const drop = [...resultCache.entries()].sort((a, b) => a[1].at - b[1].at).slice(0, 20);
