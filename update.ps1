@@ -28,7 +28,7 @@ try {
   $a = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
   if ($a) { $url = $a.browser_download_url; Write-Host ("最新资源: {0} ({1:N0} 字节)" -f $a.name, $a.size) }
 } catch { Write-Host "API 查询失败，改用固定地址" -ForegroundColor Yellow }
-if (-not $url) { $url = "https://github.com/$repo/releases/latest/download/wanxiang-juhe-1.0.7.zip" }
+if (-not $url) { $url = "https://github.com/$repo/releases/latest/download/wanxiang-juhe-1.0.8.zip" }
 $url = $url + '?cb=' + [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
 
 Write-Host "下载: $url"

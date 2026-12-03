@@ -1,4 +1,4 @@
-import { execFile, execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -1144,7 +1144,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.7', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.8', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
@@ -1177,18 +1177,68 @@ const server = http.createServer(async (req, res) => {
     /* 一键更新：由服务端拉起 update.ps1（它会停服务→覆盖→重启），页面轮询版本后自动刷新 */
     if (pathname === '/api/update-apply' && req.method === 'POST') {
       if (process.platform !== 'win32') return sendError(res, 400, '一键更新目前只支持 Windows');
-      const script = path.join(ROOT, 'update.ps1');
-      if (!fs.existsSync(script)) return sendError(res, 400, '找不到 update.ps1（请用最新分发包）');
+      const applyScript = path.join(ROOT, 'lib', 'applyupdate.mjs');
+      if (!fs.existsSync(applyScript)) return sendError(res, 400, '缺少 lib/applyupdate.mjs（请用最新分发包）');
+      const logPath = path.join(DATA_DIR, 'update.log');
+      const say = (m) => {
+        try {
+          fs.appendFileSync(logPath, `[${new Date().toISOString()}] ${m}\n`);
+        } catch {
+          /* 日志写不了就跳过 */
+        }
+      };
       try {
-        const child = spawn(
-          'powershell.exe',
-          ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', script, '-Quiet'],
-          { cwd: ROOT, detached: true, stdio: 'ignore', windowsHide: true }
-        );
+        say('=== 收到一键更新请求 ===');
+        // 1) 问 GitHub 要最新 release 的 zip（带时间戳绕开 CDN 缓存）
+        const rel = await fetchJSON('https://api.github.com/repos/big-fat-fish-agent/wanxiang-juhe/releases/latest', {
+          timeout: 20000,
+          retries: 1,
+          headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'wanxiang-juhe-updater' },
+        });
+        const asset = (rel?.assets || []).find((x) => String(x.name || '').endsWith('.zip'));
+        if (!asset) return sendError(res, 502, '最新 release 里没有 zip');
+        say(`最新包 ${asset.name} ${asset.size} 字节`);
+        const dl = await fetch(asset.browser_download_url + '?cb=' + Date.now(), {
+          headers: { 'User-Agent': 'wanxiang-juhe-updater' },
+          signal: AbortSignal.timeout(180000),
+        });
+        if (!dl.ok) throw new Error('下载失败 HTTP ' + dl.status);
+        const buf = Buffer.from(await dl.arrayBuffer());
+        const tmpDir = path.join(DATA_DIR, 'update-staging');
+        fs.rmSync(tmpDir, { recursive: true, force: true });
+        fs.mkdirSync(tmpDir, { recursive: true });
+        const zipPath = path.join(tmpDir, 'update.zip');
+        fs.writeFileSync(zipPath, buf);
+        // 2) 解压（用系统 Expand-Archive，同步等待完成）
+        const extractDir = path.join(tmpDir, 'pkg');
+        const ps = `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${extractDir.replace(/'/g, "''")}' -Force`;
+        const r = spawnSync('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', ps], { timeout: 180000, windowsHide: true });
+        if (r.status !== 0) {
+          say('解压失败: ' + String(r.stderr || r.error || ''));
+          return sendError(res, 500, '解压失败：' + String(r.stderr || r.error || '').slice(0, 120));
+        }
+        let srcDir = extractDir;
+        if (!fs.existsSync(path.join(srcDir, 'server.mjs'))) {
+          const inner = fs.readdirSync(extractDir).find((d) => fs.existsSync(path.join(extractDir, d, 'server.mjs')));
+          if (inner) srcDir = path.join(extractDir, inner);
+        }
+        if (!fs.existsSync(path.join(srcDir, 'server.mjs'))) return sendError(res, 500, '压缩包里没找到 server.mjs');
+        say('解压完成，启动执行器');
+        // 3) 拉起执行器：它负责杀旧进程、覆盖文件、重启（独立进程，不受本次请求影响）
+        const child = spawn(process.execPath, [applyScript, srcDir, ROOT, String(process.pid)], {
+          cwd: ROOT,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: true,
+        });
         child.unref();
-        return sendJSON(res, 200, { ok: true, started: true, note: '更新进程已启动，稍后自动重启' });
+        sendJSON(res, 200, { ok: true, started: true, version: String(rel.tag_name || '').replace(/^v/i, ''), note: '正在覆盖并重启，页面会自动刷新' });
+        // 把端口让出来给执行器覆盖文件，随后由它唤醒服务
+        setTimeout(() => process.exit(0), 800);
+        return;
       } catch (e) {
-        return sendError(res, 500, '启动更新失败：' + e.message);
+        say('一键更新失败: ' + e.message);
+        return sendError(res, 500, '一键更新失败：' + e.message);
       }
     }
 
