@@ -251,7 +251,7 @@
     return [state.q, ...filterTags()].filter(Boolean).join(' ').trim();
   }
 
-  function searchParams(page) {
+  function searchParams(page, pbOverride) {
     const params = new URLSearchParams({
       q: effectiveQuery(),
       page: String(page),
@@ -267,11 +267,15 @@
     });
     // P站 翻页锚点：带上当前已加载的最小 P站 作品 id，服务端只给比它更早的
     if (page > 1) {
-      const ids = state.posts
-        .filter((p) => p.source === 'pixiv')
-        .map((p) => Number(p.id) || 0)
-        .filter((n) => n > 0);
-      if (ids.length) params.set('pbefore', String(Math.min(...ids)));
+      let pb = Number(pbOverride) || 0;
+      if (!pb) {
+        const ids = state.posts
+          .filter((p) => p.source === 'pixiv')
+          .map((p) => Number(p.id) || 0)
+          .filter((n) => n > 0);
+        pb = ids.length ? Math.min(...ids) : 0;
+      }
+      if (pb) params.set('pbefore', String(pb));
     }
     return params;
   }
@@ -310,6 +314,51 @@
   const RESULT_CACHE_MAX = 60;
   // 缓存结构变了就改这个版本号，旧缓存自动作废（比如给结果加了 ai 标记）
   const RESULT_CACHE_VERSION = 'v3-ai' // v3：旧缓存可能缺源，直接作废;
+  /** 后台预取：从 from 到 to 页，串行推进（P站 锚点必须逐页更新），只填缓存不渲染 */
+  const prefetchBusy = new Set();
+  function prefetchAhead(from, to) {
+    const pages = [];
+    for (let pg = from; pg <= to; pg += 1) if (!prefetchBusy.has(pg)) pages.push(pg);
+    let pb = 0;
+    const ids = state.posts
+      .filter((p) => p.source === 'pixiv')
+      .map((p) => Number(p.id) || 0)
+      .filter((n) => n > 0);
+    if (ids.length) pb = Math.min(...ids);
+    const step = () => {
+      const pg = pages.shift();
+      if (pg === undefined) return;
+      prefetchBusy.add(pg);
+      const hit = cacheGet(pg);
+      if (hit) {
+        prefetchBusy.delete(pg);
+        const hitMin = Math.min(
+          ...hit.posts.filter((x) => x.source === 'pixiv').map((x) => Number(x.id) || 0),
+          pb || Infinity
+        );
+        if (Number.isFinite(hitMin) && hitMin > 0) pb = hitMin;
+        step();
+        return;
+      }
+      api('/api/search?' + searchParams(pg, pb), { retries: 0, signal: AbortSignal.timeout(180000) })
+        .then((d) => {
+          cachePut(pg, d);
+          const pids = (d.posts || [])
+            .filter((x) => x.source === 'pixiv')
+            .map((x) => Number(x.id) || 0)
+            .filter((n) => n > 0);
+          if (pids.length) pb = Math.min(...pids);
+        })
+        .catch(() => {})
+        .finally(() => {
+          prefetchBusy.delete(pg);
+          step();
+        });
+    };
+    step();
+  }
+  const prefetchPageCache = new Map();
+
   function cacheKeyOf(page) {
     return RESULT_CACHE_VERSION + '|' + page + '|' + searchParams(page).toString();
   }
@@ -629,7 +678,8 @@
 
     // 多个源 → 分段加载；翻页也一样分段（不然第 2 页的 G站 又只剩 safe）
     // AI 过滤时走合并请求：服务端会多翻几页专门找 AI 作品，分段反而拿不到
-    const staged = state.aiFilter === 'all' && !state.relaxAny && state.sources.size >= 1;
+    // 首屏仍用步进；翻页改为三站一次请求（等齐才换页），避免单站独占一页
+    const staged = !append && state.aiFilter === 'all' && !state.relaxAny && state.sources.size >= 1;
     // 新一轮搜索开始：给这一轮一个可中止的信号，切开关/改标签时能立刻停掉旧请求
     state.searchAbort = new AbortController();
     const searchSignal = state.searchAbort.signal;
@@ -656,8 +706,8 @@
         await stagedLoad(page, append, searchSignal);
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
-        const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(130000) });
-        if (!append) cachePut(page, data);
+        const data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(180000) });
+        cachePut(page, data);
         applyData(data, { page, append, fromCache: false, beforeCards });
       }
     } catch (err) {
@@ -689,16 +739,8 @@
     }
     if (!append) ensureRows(5).then(() => ensureSeriesInfo());
     else ensureSeriesInfo();
-    // 后台预取下一页，用户点「加载下一页」时直接命中缓存
-    if (!append && state.hasMore) {
-      const nextPage = page + 1;
-      setTimeout(() => {
-        if (cacheGet(nextPage)) return;
-        api('/api/search?' + searchParams(nextPage), { retries: 0, signal: AbortSignal.timeout(30000) })
-          .then((d) => cachePut(nextPage, d))
-          .catch(() => {});
-      }, 1200);
-    }
+    // 后台被动预取后续 5 页，用户点「加载下一页」时直接命中缓存
+    prefetchAhead(page + 1, page + 5);
     // 开着 AI 过滤但这一轮没凑够 100 张：自动继续翻页补
     if (state.aiFilter !== 'all' && !state.loading) fillAi();
   }
@@ -1631,6 +1673,7 @@
   function cmpPosts(a, b) {
     // 最热：顺序由服务端给（P站当日榜 / D站 order:rank / G站按评分），前端不再重排
     if (state.sort === 'popular') return 0;
+    // 最新：严格按发布时间倒序（允许某一站连续一大片）
     return tsOf(b) - tsOf(a);
   }
   function tsOf(p) {
@@ -1638,42 +1681,8 @@
     const t = Date.parse(p.createdAt || '');
     return Number.isFinite(t) ? t : 0;
   }
-  // 同一页里按时间混排，但同一站最多连续 2 张，避免「整屏只有一个站」
-  function mixWithinPage(list) {
-    const buckets = new Map();
-    for (const p of list) {
-      const k = p.source || 'other';
-      if (!buckets.has(k)) buckets.set(k, []);
-      buckets.get(k).push(p);
-    }
-    for (const arr of buckets.values()) arr.sort((a, b) => tsOf(b) - tsOf(a));
-    const out = [];
-    let last = '';
-    let run = 0;
-    while (out.length < list.length) {
-      let keys = [...buckets.keys()].filter((k) => buckets.get(k).length);
-      if (!keys.length) break;
-      if (last && run >= 2) {
-        const others = keys.filter((k) => k !== last);
-        if (others.length) keys = others;
-      }
-      keys.sort((a, b) => tsOf(buckets.get(b)[0]) - tsOf(buckets.get(a)[0]));
-      const pick = keys[0];
-      const post = buckets.get(pick).shift();
-      if (pick === last) run += 1;
-      else {
-        last = pick;
-        run = 1;
-      }
-      out.push(post);
-    }
-    return out;
-  }
-
   function sortPostsAll(posts) {
-    if (state.sort === 'popular') return posts.slice();
-    // 全局按时间混排，同一站最多连续 2 张：既接近「最新优先」，又不会整屏一个站
-    return mixWithinPage(posts);
+    return posts.slice().sort(cmpPosts);
   }
 
   function renderCards(container, posts, opts = {}) {
