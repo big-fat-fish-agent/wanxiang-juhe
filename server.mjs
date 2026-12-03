@@ -433,9 +433,17 @@ async function proxyImage(req, res, target, srcHint) {
   }
 
   // 三站图床各自独立（无法统一），这里按「该站最快的域名」抓，失败再换备用域名
+  const pixivMirror = (() => {
+    try {
+      return getConfig().pixiv?.mirror === true;
+    } catch {
+      return false;
+    }
+  })();
   const mirrorOf = (u) => {
     const out = [];
     const h = u.hostname;
+    if (h.endsWith('pximg.net') && pixivMirror) out.push(new URL(u.href.replace(h, 'i.pixiv.re')));
     if (h.endsWith('pximg.net')) out.push(new URL(u.href.replace(h, 'i.pixiv.re')));
     if (h === 'cdn.donmai.us') out.push(new URL(u.href.replace(h, 'static1.donmai.us')));
     if (/^img\d\.gelbooru\.com$/.test(h)) {
@@ -451,7 +459,9 @@ async function proxyImage(req, res, target, srcHint) {
   try {
     const conf = getConfig();
     const isDonmai = url.hostname.endsWith('donmai.us');
-    const candidates = [url, ...mirrorOf(url)];
+    const mirrors = mirrorOf(url);
+    // 开了第三方镜像：镜像优先，官方 pximg 作为兜底
+    const candidates = pixivMirror && url.hostname.endsWith('pximg.net') ? [...mirrors, url] : [url, ...mirrors];
     let upstream = null;
     let lastErr = null;
     for (const cand of candidates) {
