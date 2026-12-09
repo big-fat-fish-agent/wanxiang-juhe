@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261209b" />
+<link rel="stylesheet" href="/styles.css?v=20261210a" />
 </head>
 <body>
 <div class="app">
@@ -88,6 +88,7 @@
           <div class="cl-ver">
             <b>1.0.8</b>
             <ul>
+              <li>D站 图片不再提示「被 Cloudflare 拦截」：图床请求改成先匿名 + 客户端 UA，失败才带 Cookie（之前带着过期会话 Cookie 反而会被挑战）</li>
               <li>只开部分数据源时「加载下一页」失效修复：D站/G站 的 hasMore 原来按 40/42 张判断，配额只有 20 时永远判定「已经到底了」，现在按实际请求条数判断</li>
               <li>D站 认证方式更新：改用 HTTP Basic（登录名 + API Key 放在 Authorization 头），UA 带 (by 用户名)，不再把 Key 拼进网址；401 时自动回退旧参数法</li>
               <li>「自定常用标签」的 × 删除修复：改成整块事件委托，重绘后点击也生效</li>
@@ -766,6 +767,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261209b"></script>
+<script src="/app.js?v=20261210a"></script>
 </body>
 </html>

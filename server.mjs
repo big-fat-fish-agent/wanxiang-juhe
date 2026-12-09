@@ -466,28 +466,50 @@ async function proxyImage(req, res, target, srcHint) {
     let lastErr = null;
     for (const cand of candidates) {
       const release = await imgSlot();
-      try {
-        upstream = await fetchRaw(cand.href, {
-          timeout: 20000,
-          maxBytes: 40 * 1024 * 1024,
-          retries: 0,
-          headers: {
-            Referer: IMG_HOSTS.find((r) => r.test.test(cand.hostname))?.referer || rule.referer,
-            Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-            ...(cand.hostname.endsWith('pximg.net') && conf.pixiv.cookie ? { Cookie: conf.pixiv.cookie } : {}),
-            ...(isDonmai && conf.danbooru.cookie ? { Cookie: conf.danbooru.cookie } : {}),
-            ...(isDonmai && conf.danbooru.userAgent ? { 'User-Agent': conf.danbooru.userAgent } : {}),
-          },
-        });
-      } catch (e) {
-        lastErr = e;
+      const isDonmaiCand = cand.hostname.endsWith('donmai.us');
+      const baseHeaders = {
+        Referer: IMG_HOSTS.find((r) => r.test.test(cand.hostname))?.referer || rule.referer,
+        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+        ...(cand.hostname.endsWith('pximg.net') && conf.pixiv.cookie ? { Cookie: conf.pixiv.cookie } : {}),
+      };
+      // D站 图床：先匿名（公开图通常放行），失败再带 Cookie 过盾；
+      // 注意 UA 用客户端标识，别伪装浏览器，否则 CF 更容易直接挑战
+      const clientUA = `WanxiangJuhe/1.0 (by ${conf.danbooru?.login || 'anonymous'})`;
+      const attempts = isDonmaiCand
+        ? [
+            { ...baseHeaders, 'User-Agent': clientUA },
+            ...(conf.danbooru.cookie
+              ? [{ ...baseHeaders, 'User-Agent': clientUA, Cookie: conf.danbooru.cookie }]
+              : []),
+          ]
+        : [{ ...baseHeaders, 'User-Agent': clientUA }];
+      for (const headers of attempts) {
+        try {
+          upstream = await fetchRaw(cand.href, {
+            timeout: 20000,
+            maxBytes: 40 * 1024 * 1024,
+            retries: 0,
+            headers,
+          });
+        } catch (e) {
+          lastErr = e;
+          upstream = null;
+        }
+        if (upstream && upstream.status < 400) {
+          // Cloudflare 挑战页也是 200，但类型是 text/html，要当失败处理
+          const ct = String(upstream.headers.get('content-type') || '');
+          if (/text\/html/i.test(ct)) {
+            lastErr = new Error('图床返回 Cloudflare 挑战页');
+            upstream = null;
+            continue;
+          }
+          break;
+        }
+        if (upstream && upstream.status >= 400) lastErr = new Error(`图片源返回 ${upstream.status}`);
         upstream = null;
-      } finally {
-        release();
       }
-      if (upstream && upstream.status < 400) break;
-      if (upstream && upstream.status >= 400) lastErr = new Error(`图片源返回 ${upstream.status}`);
-      upstream = null;
+      release();
+      if (upstream) break;
     }
     if (!upstream) throw lastErr || new Error('图床全部失败');
     const type = String(upstream.headers.get('content-type') || 'image/jpeg').split(';')[0];
