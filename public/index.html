@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261208d" />
+<link rel="stylesheet" href="/styles.css?v=20261209a" />
 </head>
 <body>
 <div class="app">
@@ -88,6 +88,7 @@
           <div class="cl-ver">
             <b>1.0.8</b>
             <ul>
+              <li>D站 认证方式更新：改用 HTTP Basic（登录名 + API Key 放在 Authorization 头），UA 带 (by 用户名)，不再把 Key 拼进网址；401 时自动回退旧参数法</li>
               <li>「自定常用标签」的 × 删除修复：改成整块事件委托，重绘后点击也生效</li>
               <li>设置里的三站（P站 / D站 / G站）改成可折叠：默认只显示站名和箭头，点开才展开 Key / Cookie 等设置</li>
               <li>翻页不会再「只出 G站」：排序改成「页优先、页内按时间」，新加载的一页一定接在下面，页内三站交错</li>
@@ -406,7 +407,7 @@
               <summary><span class="fold-name">G站 Gelbooru</span><span class="fold-arrow">▾</span></summary>
               <div class="fold-body">
               <div class="src-section">
-                <div class="src-section-title">API</div>
+                <div class="src-section-title">API · HTTP Basic</div>
                 <label>API Key <input id="cfgGelKey" placeholder="可整段粘贴 &api_key=...&user_id=...，会自动拆开" />
                   <span class="key-row"><span class="key-state" id="cfgGelKeyState">未设置</span><button type="button" class="link-btn clear-key" data-clear="gelbooru.apiKey" hidden>清除</button></span>
                 </label>
@@ -435,7 +436,7 @@
                 <label>API Key <input id="cfgDanKey" placeholder="My Account → Profile → 最下面的 API Key（点 View 查看）" />
                   <span class="key-row"><span class="key-state" id="cfgDanKeyState">未设置</span><button type="button" class="link-btn clear-key" data-clear="danbooru.apiKey" hidden>清除</button></span>
                 </label>
-                <p class="hint">API 路径：登录 danbooru.donmai.us → 右上 <b>My Account</b> → <b>Profile</b> → 页面最下面 <b>Statistics</b> 里那行 <b>API Key</b>，点 <b>View</b> 查看。Key 不会过期，填了比 Cookie 稳。</p>
+                <p class="hint">新版认证走 <b>HTTP Basic</b>：用 <b>登录名 + API Key</b> 生成 Authorization 头，不再把 Key 拼进网址。API Key 位置：登录 danbooru.donmai.us → 右上 <b>My Account</b> → <b>Profile</b> → 页面最下面 <b>Statistics</b> 里那行 <b>API Key</b>，点 <b>View</b> 查看。Key 长期有效，比 Cookie 稳。</p>
               </div>
               <div class="src-section">
                 <div class="src-section-title">Cookie <span class="src-optional">可选</span></div>
@@ -764,6 +765,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261208d"></script>
+<script src="/app.js?v=20261209a"></script>
 </body>
 </html>

@@ -1879,7 +1879,7 @@ const server = http.createServer(async (req, res) => {
         if (body?.apiKey !== undefined && apiKey && !login) {
           try {
             const who = await danbooruWhoami({ base: getConfig().danbooru?.base, apiKey });
-            if (who) resolvedLogin = who;
+            if (who?.name) resolvedLogin = who.name;
           } catch {
             /* 反查失败就让用户自己填 */
           }
@@ -1890,7 +1890,7 @@ const server = http.createServer(async (req, res) => {
         const check = await checkDatasource('danbooru').catch((e) => ({ ok: false, message: e.message }));
         const saved = getConfig().danbooru || {};
         const hint = saved.apiKey && !saved.login
-          ? 'API Key 已保存，但 D站 认证需要「登录名 + API Key」两个参数，还缺登录名'
+          ? 'API Key 已保存，但 D站 的 Basic 认证需要「登录名 + API Key」，还缺登录名'
           : '';
         return sendJSON(res, 200, {
           ok: true,
