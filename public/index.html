@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261209a" />
+<link rel="stylesheet" href="/styles.css?v=20261209b" />
 </head>
 <body>
 <div class="app">
@@ -88,6 +88,7 @@
           <div class="cl-ver">
             <b>1.0.8</b>
             <ul>
+              <li>只开部分数据源时「加载下一页」失效修复：D站/G站 的 hasMore 原来按 40/42 张判断，配额只有 20 时永远判定「已经到底了」，现在按实际请求条数判断</li>
               <li>D站 认证方式更新：改用 HTTP Basic（登录名 + API Key 放在 Authorization 头），UA 带 (by 用户名)，不再把 Key 拼进网址；401 时自动回退旧参数法</li>
               <li>「自定常用标签」的 × 删除修复：改成整块事件委托，重绘后点击也生效</li>
               <li>设置里的三站（P站 / D站 / G站）改成可折叠：默认只显示站名和箭头，点开才展开 Key / Cookie 等设置</li>
@@ -765,6 +766,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261209a"></script>
+<script src="/app.js?v=20261209b"></script>
 </body>
 </html>
