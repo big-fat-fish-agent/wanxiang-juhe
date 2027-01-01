@@ -230,8 +230,6 @@ select:focus { outline: none; border-color: var(--accent); }
 .card-img { position: relative; aspect-ratio: var(--card-ratio, 1 / 1); background: #f2f5f6; overflow: hidden; }
 .card-img img { width: 100%; height: 100%; object-fit: cover; object-position: center 22%; display: block; opacity: 0; transition: opacity .25s; }
 .card-img img.loaded { opacity: 1; }
-.card-img img.hd-img { position: absolute; inset: 0; z-index: 1; opacity: 0; pointer-events: none; }
-.card-img img.hd-img.loaded { opacity: 1; transition: opacity .2s ease; }
 .card-img .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #c3ccd2; font-size: 22px; }
 .ph-text {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;

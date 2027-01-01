@@ -1912,14 +1912,9 @@
               /* 解码失败也用已下载好的图，总比空白强 */
             }
             if (img.isConnected && !img.dataset.failed) {
-              // 高清图作为上层叠加上去，原缩略图一直留在下面，换图过程中不会出现空白
-              const old = img.parentElement.querySelector('img.hd-img');
-              if (old) old.remove();
-              pre.className = 'hd-img loaded';
-              pre.alt = '';
-              pre.setAttribute('aria-hidden', 'true');
-              pre.addEventListener('error', () => pre.remove(), { once: true });
-              img.parentElement.appendChild(pre);
+              // 高清图已加载并解码完成，直接替换低清封面（不叠第二层）
+              img.src = pre.src;
+              img.classList.add('loaded');
             }
           }
         }
