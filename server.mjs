@@ -1343,7 +1343,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.16', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.17', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
@@ -1570,6 +1570,14 @@ const server = http.createServer(async (req, res) => {
             if (source === 'pixiv' && rating === 's') {
               return { source, ok: true, skipped: true, ms: 0, posts: [], total: 0, hasMore: false, note: 'P站没有敏感分级，当前分级已跳过' };
             }
+            // 只选了词库标签（G/D 专用）时，P站没有任何查询条件，拉回来也会被标签过滤掉
+            if (source === 'pixiv' && !q && !pixTags.length && libSelected.length) {
+              return { source, ok: true, skipped: true, ms: 0, posts: [], total: 0, hasMore: false, note: '当前只选了词库标签（仅配 G/D 站），P站已跳过' };
+            }
+            // 只选了 P站 标签时，G/D 同理没有可用查询条件
+            if (source !== 'pixiv' && !q && !libSelected.length && pixTags.length) {
+              return { source, ok: true, skipped: true, ms: 0, posts: [], total: 0, hasMore: false, note: '当前只选了 P站 标签，该站已跳过' };
+            }
             let useQ;
             if (source === 'pixiv') {
               // P站：搜索词 + 所有选中标签的日文/中文/英文写法
@@ -1608,6 +1616,16 @@ const server = http.createServer(async (req, res) => {
             }
             if (sort === 'likes' && source === 'gelbooru') {
               useQ = [useQ, 'sort:score'].filter(Boolean).join(' ');
+            }
+            // D站分级：能塞进匿名 2 标签限制时直接用原生 rating: 查询，避免取回一大堆再本地筛
+            if (source === 'danbooru' && (rating === 'e' || rating === 'g')) {
+              const parts = useQ.split(/\s+/).filter(Boolean);
+              const hasOrder = parts.some((t) => /^order:/i.test(t));
+              const hasRating = parts.some((t) => /^rating:/i.test(t));
+              const realCount = parts.filter((t) => !/^(order|rating):/i.test(t)).length;
+              if (!hasRating && realCount + (hasOrder ? 1 : 0) < 2) {
+                useQ = [useQ, rating === 'e' ? 'rating:explicit' : 'rating:general'].filter(Boolean).join(' ');
+              }
             }
             // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
             // 分级筛选会筛掉一部分结果，单页多取一点候选，避免翻好几页才凑够一屏
