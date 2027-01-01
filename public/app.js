@@ -2085,6 +2085,81 @@
     return u;
   }
 
+  // 合集详情：先让当前图出来，再在后台低优先级预加载同组其他图，切换时直接命中缓存
+  const VIEWER_PRELOAD_CONCURRENCY = 2;
+  const viewerPreloadSeen = new Set();
+  const viewerPreloadQueue = [];
+  let viewerPreloadActive = 0;
+  let viewerPreloadSeq = 0;
+  function pumpViewerPreload() {
+    while (viewerPreloadActive < VIEWER_PRELOAD_CONCURRENCY && viewerPreloadQueue.length) {
+      const url = viewerPreloadQueue.shift();
+      viewerPreloadActive += 1;
+      const pre = new Image();
+      pre.decoding = 'async';
+      if ('fetchPriority' in pre) pre.fetchPriority = 'low';
+      const finish = () => {
+        viewerPreloadActive = Math.max(0, viewerPreloadActive - 1);
+        pumpViewerPreload();
+      };
+      pre.onload = finish;
+      pre.onerror = finish;
+      pre.src = url;
+    }
+  }
+  function enqueueViewerPreload(u, src) {
+    const url = imgUrl(u, src);
+    if (!url || viewerPreloadSeen.has(url)) return;
+    viewerPreloadSeen.add(url);
+    viewerPreloadQueue.push(url);
+    pumpViewerPreload();
+  }
+  function preloadViewerNeighbors(p) {
+    const seq = ++viewerPreloadSeq;
+    const list = state.viewerList || [];
+    const pages = (state.pages || []).filter(Boolean);
+    const targets = [];
+    if (list.length > 1) {
+      for (const item of list) {
+        const u = item.full || item.preview || item.thumb;
+        if (u) targets.push([u, item.source]);
+      }
+    } else if (pages.length > 1) {
+      for (const u of pages) if (u) targets.push([u, p.source]);
+    }
+    if (!targets.length) return;
+    const viewer = $('#viewerImg');
+    const absUrl = (u) => {
+      try {
+        return new URL(u, location.origin).href;
+      } catch {
+        return String(u || '');
+      }
+    };
+    const currentUrl = viewer?.src ? absUrl(viewer.src) : '';
+    const start = () => {
+      if (seq !== viewerPreloadSeq) return;
+      for (const [u, src] of targets) {
+        const url = imgUrl(u, src);
+        if (!url || absUrl(url) === currentUrl || viewerPreloadSeen.has(url)) continue;
+        enqueueViewerPreload(u, src);
+      }
+    };
+    if (viewer && !viewer.complete) {
+      let fired = false;
+      const go = () => {
+        if (fired) return;
+        fired = true;
+        start();
+      };
+      viewer.addEventListener('load', go, { once: true });
+      viewer.addEventListener('error', go, { once: true });
+      setTimeout(go, 2000);
+    } else {
+      setTimeout(start, 80);
+    }
+  }
+
   function renderDetailCollection(p) {
     const box = $('#detailCollection');
     if (!box) return;
@@ -2178,7 +2253,8 @@
     if (p.artist?.name) sub.push(p.artist.name);
     $('#detailSub').textContent = sub.join(' · ');
 
-    const pages = (p.pages && p.pages.length ? p.pages : [p.preview || p.full || p.thumb]).filter(Boolean);
+    const fallbackImg = (state.viewerList || []).length > 1 ? p.full || p.preview || p.thumb : p.preview || p.full || p.thumb;
+    const pages = (p.pages && p.pages.length ? p.pages : [fallbackImg]).filter(Boolean);
     state.pages = pages;
     const titlePill = $('#detailColPill');
     if (titlePill) titlePill.hidden = !((state.viewerList || []).length > 1 || pages.length > 1);
@@ -2227,6 +2303,7 @@
     $('#favBtn').textContent = fav ? '★' : '☆';
 
     renderDetailCollection(p);
+    preloadViewerNeighbors(p);
 
     $$('#tagGroups .tag').forEach((el) =>
       el.addEventListener('click', () => {
