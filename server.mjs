@@ -1253,7 +1253,7 @@ const server = http.createServer(async (req, res) => {
       if (hit && Date.now() - hit.at < ttl) return sendJSON(res, 200, hit.data);
       let data;
       try {
-        const rel = await fetchJSON('https://api.github.com/repos/big-fat-fish-agent/wanxiang-juhe/releases/latest', {
+        const rel = await fetchJSON('https://api.github.com/repos/big-fat-fish-agent/wanxiang-juhe/releases/latest?cb=' + Date.now(), {
           timeout: 12000,
           retries: 0,
           headers: { Accept: 'application/vnd.github+json' },
@@ -1289,7 +1289,7 @@ const server = http.createServer(async (req, res) => {
       try {
         say('=== 收到一键更新请求 ===');
         // 1) 问 GitHub 要最新 release 的 zip（带时间戳绕开 CDN 缓存）
-        const rel = await fetchJSON('https://api.github.com/repos/big-fat-fish-agent/wanxiang-juhe/releases/latest', {
+        const rel = await fetchJSON('https://api.github.com/repos/big-fat-fish-agent/wanxiang-juhe/releases/latest?cb=' + Date.now(), {
           timeout: 20000,
           retries: 1,
           headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'wanxiang-juhe-updater' },

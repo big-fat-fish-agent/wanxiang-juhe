@@ -24,7 +24,7 @@ $zip = Join-Path $tmp 'update.zip'
 # （直接访问固定文件名会拿到 CDN 缓存的旧包，这就是“覆盖安装没更新”的原因）
 $url = $null
 try {
-  $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest" -Headers @{ 'User-Agent' = 'wanxiang-juhe-updater' } -TimeoutSec 60
+  $rel = Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest?cb=$([DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds())" -Headers @{ 'User-Agent' = 'wanxiang-juhe-updater' } -TimeoutSec 60
   $a = $rel.assets | Where-Object { $_.name -like '*.zip' } | Select-Object -First 1
   if ($a) { $url = $a.browser_download_url; Write-Host ("最新资源: {0} ({1:N0} 字节)" -f $a.name, $a.size) }
 } catch { Write-Host "API 查询失败，改用固定地址" -ForegroundColor Yellow }
