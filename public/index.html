@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20270101d" />
+<link rel="stylesheet" href="/styles.css?v=20270101e" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,14 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.13</b>
+            <ul>
+              <li>单作品多页合集也接入详情右侧列表：共 N 张时每一页自上而下排列，点击列表项直接切页</li>
+              <li>所有合集卡（系列 / 同源组 / 多页）标题前统一显示「合集」标记；没有标题的合集用分类行作标题</li>
+              <li>详情标题前同步显示「合集」标记</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.12</b>
             <ul>
@@ -721,7 +729,10 @@
       <div class="detail">
         <div class="detail-head">
           <div>
-            <div class="detail-title" id="detailTitle">—</div>
+            <div class="detail-title-row">
+              <span class="title-col-pill" id="detailColPill" hidden>合集</span>
+              <div class="detail-title" id="detailTitle">—</div>
+            </div>
             <div class="detail-sub" id="detailSub"></div>
           </div>
           <button class="icon-btn" id="favBtn" title="收藏">☆</button>
@@ -817,6 +828,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20270101d"></script>
+<script src="/app.js?v=20270101e"></script>
 </body>
 </html>

@@ -1590,6 +1590,9 @@
       .map((t) => t.cn || t.name)
       .join(' · ');
     const cTitle = String(post.title || (isSeries ? series.title : '') || '').trim();
+    // 没有标题的合集（D/G 同源组等）用分类行当标题，保证标题前始终能显示「合集」标记
+    const titleText = cTitle || cLine || `合集 ${count} 张`;
+    const clsText = cTitle ? cLine : '';
     // 命中当前筛选的标签，绿色高亮展示
     const cActive = [...typedTags(), ...filterTags()].map((x) => String(x).toLowerCase());
     const cHitChips = (post.tags || [])
@@ -1613,8 +1616,8 @@
           ${cover ? `<img loading="lazy" decoding="async" data-cover-key="${esc(cKey)}" src="${imgUrl(cover, post.source)}"${coverHd ? ` data-hd="${esc(coverHd)}"` : ''} alt="" />` : ''}
         </div>
         <div class="card-body">
-          ${cTitle ? `<div class="card-title" title="${esc(cTitle)}">${esc(cTitle)}</div>` : ''}
-          ${cLine ? `<div class="card-cls" title="${esc(cLine)}">${esc(cLine)}</div>` : ''}
+          ${titleText ? `<div class="card-title" title="${esc(titleText)}">${esc(titleText)}</div>` : ''}
+          ${clsText ? `<div class="card-cls" title="${esc(clsText)}">${esc(clsText)}</div>` : ''}
           ${cHitChips ? `<div class="card-tags hit">${cHitChips}</div>` : ''}
           <div class="card-meta"><span>合集 ${count} 张</span>${author ? `<span class="dot"></span><span>${esc(author)}</span>` : ''}</div>
         </div>
@@ -2066,12 +2069,65 @@
     return chips.join('');
   }
 
-  function renderDetailCollection() {
+  function pageThumbUrl(u) {
+    try {
+      const url = new URL(u, location.origin);
+      if (/(^|\.)pximg\.net$/i.test(url.hostname)) {
+        if (url.pathname.includes('/img-master/')) return `${url.origin}/c/360x360_70${url.pathname}`;
+        if (url.pathname.includes('/img-original/')) {
+          const master = url.pathname.replace('/img-original/', '/img-master/').replace(/\.(png|jpe?g|webp|gif|avif)$/i, '_master1200.jpg');
+          return `${url.origin}/c/360x360_70${master}`;
+        }
+      }
+    } catch {
+      /* ignore */
+    }
+    return u;
+  }
+
+  function renderDetailCollection(p) {
     const box = $('#detailCollection');
     if (!box) return;
     const list = state.viewerList || [];
-    if (list.length < 2) {
+    const pages = (state.pages || []).filter(Boolean);
+    if (list.length < 2 && pages.length < 2) {
       box.hidden = true;
+      return;
+    }
+    if (list.length < 2) {
+      // 单作品多页（共 N 张）：也把每一页列在右侧，点击直接切页
+      $('#dcTitle').textContent = p.title || `#${p.id}`;
+      $('#dcSub').textContent = `共 ${pages.length} 张 · 点击切换`;
+      const link = $('#dcLink');
+      if (p.pageUrl) {
+        link.href = p.pageUrl;
+        link.textContent = '打开作品页';
+        link.hidden = false;
+      } else {
+        link.hidden = true;
+      }
+      $('#dcList').innerHTML = pages
+        .map(
+          (u, i) => `<button type="button" class="dc-item${i === state.pageIdx ? ' current' : ''}" data-page="${i}" title="第 ${i + 1} 张">
+            <span class="dc-num">${i + 1}</span>
+            <img src="${imgUrl(pageThumbUrl(u), p.source)}" alt="" loading="lazy" decoding="async" />
+            <span class="dc-title">第 ${i + 1} 张</span>
+          </button>`
+        )
+        .join('');
+      $$('#dcList .dc-item').forEach((el) =>
+        el.addEventListener('click', () => {
+          const idx = Number(el.dataset.page);
+          if (!Number.isFinite(idx) || idx < 0 || idx >= pages.length) return;
+          state.pageIdx = idx;
+          $('#viewerImg').src = imgUrl(pages[idx], p.source);
+          setViewerCount();
+          renderDetailCollection(state.current);
+        })
+      );
+      box.hidden = false;
+      const cur = $('#dcList .dc-item.current');
+      if (cur) cur.scrollIntoView({ block: 'nearest' });
       return;
     }
     const info = state.collectionInfo || {};
@@ -2117,6 +2173,8 @@
 
     const pages = (p.pages && p.pages.length ? p.pages : [p.preview || p.full || p.thumb]).filter(Boolean);
     state.pages = pages;
+    const titlePill = $('#detailColPill');
+    if (titlePill) titlePill.hidden = !((state.viewerList || []).length > 1 || pages.length > 1);
     state.pageIdx = Math.min(state.pageIdx, pages.length - 1);
     if (state.pageIdx < 0) state.pageIdx = 0;
     $('#viewerImg').src = imgUrl(pages[state.pageIdx], p.source);
@@ -2161,7 +2219,7 @@
     $('#favBtn').classList.toggle('on', fav);
     $('#favBtn').textContent = fav ? '★' : '☆';
 
-    renderDetailCollection();
+    renderDetailCollection(p);
 
     $$('#tagGroups .tag').forEach((el) =>
       el.addEventListener('click', () => {
