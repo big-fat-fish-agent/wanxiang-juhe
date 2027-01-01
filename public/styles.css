@@ -215,6 +215,12 @@ select:focus { outline: none; border-color: var(--accent); }
 .cat-tag i { font-style: normal; font-size: 9px; color: #a4adb4; font-family: Consolas, monospace; }
 .cat-tag:hover { border-color: var(--accent); background: var(--accent-soft); color: var(--accent-dark); }
 .cat-tag:hover b { color: var(--accent-dark); }
+.cat-tag.locked, .cat-tag:disabled {
+  opacity: .4; filter: grayscale(1); cursor: not-allowed;
+}
+.cat-tag.locked:hover, .cat-tag:disabled:hover { border-color: var(--line); background: #fbfcfc; color: var(--text-2); }
+.cat-tag.locked:hover b, .cat-tag:disabled:hover b { color: var(--text); }
+.cat-row.full .cat-label > span { color: #b45309; }
 .cat-row[data-color="rose"] .cat-label b { color: #be3b6b; }
 .cat-row[data-color="violet"] .cat-label b { color: #7c4dbe; }
 .cat-row[data-color="teal"] .cat-label b { color: #0d9488; }

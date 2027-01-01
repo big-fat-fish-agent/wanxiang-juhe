@@ -999,11 +999,12 @@
   };
 
   /** 自定常用标签 · 上半区：标签词库的标签（只给 G/D 站用） */
+  const CUSTOM_TAG_DESC = '从标签词库钉的 · 只能配 G/D 站 · 网站限制最多选 2 个';
   function customGroup() {
     return {
       id: 'custom',
       title: '自定常用标签 · 词库',
-      desc: '从标签词库钉的 · 只能配 G/D 站',
+      desc: CUSTOM_TAG_DESC,
       color: 'teal',
       mode: 'multi',
       tags: state.customTags,
@@ -1118,6 +1119,7 @@
       return;
     }
     catSig = sig;
+    const customFull = (state.tagSel.custom || []).length >= 2;
     box.innerHTML =
       `<div class="cats-head"><b>标签分类</b><span>点标签叠加筛选，再点一次取消；年代只能选一个</span></div>` +
       [customGroup(), pixivGroup(), ...(catCache?.groups || [])]
@@ -1129,7 +1131,8 @@
                 ? (state.customTags || [])
                     .map((t) => {
                       const on = (state.tagSel.custom || []).includes(t.en);
-                      return `<button class="cat-tag custom${on ? ' selected' : ''}" data-en="${esc(t.en || '')}" data-cn="${esc(t.cn || '')}" title="${esc([t.cn, t.en].filter(Boolean).join(' / '))}"><b>${esc(t.label || t.cn || t.en)}</b>${t.count ? `<i>${fmtCount(t.count)}</i>` : ''}<span class="untag" title="从这里移除">×</span></button>`;
+                      const locked = customFull && !on;
+                      return `<button class="cat-tag custom${on ? ' selected' : ''}${locked ? ' locked' : ''}" data-en="${esc(t.en || '')}" data-cn="${esc(t.cn || '')}" title="${esc(locked ? '已选满 2 个，先取消一个再选' : [t.cn, t.en].filter(Boolean).join(' / '))}"${locked ? ' disabled' : ''}><b>${esc(t.label || t.cn || t.en)}</b>${t.count ? `<i>${fmtCount(t.count)}</i>` : ''}<span class="untag" title="从这里移除">×</span></button>`;
                     })
                     .join('')
                 : ''
@@ -1175,6 +1178,10 @@
         if (b.dataset.en) {
           const wantOn = !b.classList.contains('selected');
           const cur = new Set(state.tagSel.custom || []);
+          if (wantOn && cur.size >= 2) {
+            toast('G/D 站标签最多选 2 个，先取消一个再选');
+            return;
+          }
           if (wantOn) {
             cur.add(b.dataset.en);
             delete state.tagSel.pixiv;
@@ -1192,6 +1199,7 @@
         toggleTag(b.dataset.group, b.dataset.mode, b.dataset.tag);
       });
     }
+    syncCustomTagLimit();
     requestAnimationFrame(() => trimCatRows(box));
     setTimeout(() => trimCatRows(box), 120);
     if (!window.__catResizeBound) {
@@ -1270,6 +1278,28 @@
       }
       b.classList.toggle('selected', isSelected(b.dataset.group, b.dataset.tag));
     });
+    syncCustomTagLimit();
+  }
+
+  /** D/G 站标签最多选 2 个：选满后置灰并禁用其余标签，只保留已选项可取消 */
+  function syncCustomTagLimit() {
+    const full = (state.tagSel.custom || []).length >= 2;
+    $$('#homeTagCats .cat-tag.custom').forEach((b) => {
+      const on = b.classList.contains('selected');
+      const locked = full && !on;
+      b.classList.toggle('locked', locked);
+      b.disabled = locked;
+      b.title = locked ? '已选满 2 个，先取消一个再选' : [b.dataset.cn, b.dataset.en].filter(Boolean).join(' / ');
+    });
+    const row = $('#homeTagCats .cat-row[data-group="custom"]');
+    if (row) {
+      row.classList.toggle('full', full);
+      const desc = row.querySelector('.cat-label > span');
+      if (desc) {
+        desc.textContent = full ? '网站限制最多选 2 个 · 已选满，先取消一个才能继续选' : CUSTOM_TAG_DESC;
+        desc.title = desc.textContent;
+      }
+    }
   }
 
   /** 选中/输入超过 2 个标签时，把 D站 的限制说清楚 */
