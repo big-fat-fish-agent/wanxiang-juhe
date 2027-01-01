@@ -34,7 +34,15 @@
     5: { key: 'meta', label: '元数据' },
   };
   const CAT_ORDER = [1, 3, 4, 0, 5];
-  const RATING_TEXT = { g: '全年龄', s: '敏感', q: '擦边', e: 'R18' };
+  // 卡片角标只显示三档：全年龄（绿）/ 敏感（黄）/ R18（红）；D/G 站的 q（擦边）归入敏感。
+  const RATING_TEXT = { g: '全年龄', s: '敏感', q: '敏感', e: 'R18' };
+  const RATING_LEVEL = { g: 'g', s: 's', q: 's', e: 'e' };
+  const ratingLevel = (r) => RATING_LEVEL[r] || 'g';
+  const ratingTag = (r) => {
+    const lvl = ratingLevel(r);
+    const text = RATING_TEXT[lvl];
+    return `<span class="rating-tag ${lvl}" title="内容分级：${esc(text)}">${esc(text)}</span>`;
+  };
   const SRC = {
     pixiv: { label: 'P站', cls: 'pixiv' },
     gelbooru: { label: 'G站', cls: 'gelbooru' },
@@ -151,6 +159,21 @@
     if (!url) return '';
     return `/api/img?u=${encodeURIComponent(url)}&src=${encodeURIComponent(src || '')}`;
   }
+  // 卡片封面高清化：只加载各站的高清预览图（不是原图），超过 6MB 由服务端直接拒绝
+  const HD_MAX_BYTES = 6 * 1024 * 1024;
+  const VIDEO_EXT_RE = /\.(mp4|m4v|webm|mov|mkv|avi|flv|wmv|mpe?g|ogv)(?:[?#]|$)/i;
+  const isVideoUrl = (u) => VIDEO_EXT_RE.test(String(u || ''));
+  const ANIMATED_TAG_RE = /^(animated|animated_gif|looping_animation|ugoira)$/i;
+  const isAnimatedPost = (p) =>
+    Boolean(
+      p &&
+        (p.extra?.isAnimated ||
+          p.extra?.isUgoira ||
+          /\.gif(?:[?#]|$)/i.test(String(p.full || p.preview || p.thumb || '')) ||
+          (p.tags || []).some((t) => ANIMATED_TAG_RE.test(String(t.name || t))))
+    );
+  const hdBlocked = (u) => isVideoUrl(u) || /\.gif(?:[?#]|$)/i.test(String(u || ''));
+  const hdImgUrl = (url, src) => (url ? `${imgUrl(url, src)}&max=${HD_MAX_BYTES}` : '');
   const debounce = (fn, ms) => {
     let t;
     return (...a) => {
@@ -240,15 +263,18 @@
     return state.tagSel.pixiv || [];
   }
 
-  /** 搜索框里用空格分开的纯英文/下划线词，按「多个标签同时搜索」处理 */
+  /** 搜索框里用空格或 / 分开的纯英文/下划线词，按「多个标签同时搜索」处理 */
   function typedTags() {
-    const words = String(state.q || '').trim().split(/\s+/).filter(Boolean);
+    const words = String(state.q || '').trim().split(/[\s/]+/).filter(Boolean);
     if (words.length < 2) return [];
     const looksLikeTag = (w) => /^[a-z0-9_()'.\-]+$/i.test(w);
     return words.every(looksLikeTag) ? words : [];
   }
   function effectiveQuery() {
-    return [state.q, ...filterTags()].filter(Boolean).join(' ').trim();
+    // 多标签判定统一把 / 当分隔符；@作者 模式原样保留，避免改坏作者名
+    const raw = String(state.q || '').trim();
+    const typed = raw && !raw.startsWith('@') ? raw.replace(/\//g, ' ').replace(/\s+/g, ' ') : raw;
+    return [typed, ...filterTags()].filter(Boolean).join(' ').trim();
   }
 
   function searchParams(page, pbOverride) {
@@ -1381,16 +1407,22 @@
       .map((t) => t.cn || t.name)
       .join(' · ');
     const ownTitle = String(p.title || '').trim();
-    const img = imgUrl(p.thumb || p.preview, p.source);
+    const baseSrc = p.thumb || p.preview;
+    const img = baseSrc && !isVideoUrl(baseSrc) ? imgUrl(baseSrc, p.source) : '';
+    const hdSrc = p.preview || p.full || '';
+    const imgHd = hdSrc && hdSrc !== baseSrc && !hdBlocked(hdSrc) ? hdImgUrl(hdSrc, p.source) : '';
+    const animated = isAnimatedPost(p);
+    const coverKey = p.uid || `${p.source}:${p.id}`;
     const fb = (p.tags || []).slice(0, 2).map((t) => t.cn || t.name).join(' · ');
     return `
       <article class="card" data-uid="${esc(p.source + ':' + p.id)}" data-source="${esc(p.source)}" data-id="${esc(p.id)}">
         <div class="card-img" data-fb="${esc(fb)}">
           <span class="badge ${meta.cls}">${meta.label}</span>
-          <span class="rating-dot ${esc(p.rating || 'g')}" title="${esc(RATING_TEXT[p.rating] || '')}"></span>
+          ${ratingTag(p.rating)}
+          ${animated ? '<span class="anim-tag">动图</span>' : ''}
           <span class="ph">◻</span>
           ${artist ? `<button type="button" class="card-author-btn" data-author="${esc(artistName)}" data-author-id="${esc(artistId)}" title="只看这个作者的作品">同作者</button>` : ''}
-          ${img ? `<img loading="lazy" decoding="async" src="${img}" alt="" onerror="wxImgFail(this)" />` : ''}
+          ${img ? `<img loading="lazy" decoding="async" data-cover-key="${esc(coverKey)}" src="${img}"${imgHd ? ` data-hd="${esc(imgHd)}"` : ''} alt="" onerror="wxImgFail(this)" />` : ''}
         </div>
         <div class="card-body">
           ${ownTitle ? `<div class="card-title" title="${esc(ownTitle)}">${esc(ownTitle)}</div>` : ''}
@@ -1532,6 +1564,10 @@
     const post = isSeries ? entry.members[0] : isPosts ? entry.members[0] : entry.post;
     const count = isSeries ? series.total || entry.members.length : isPosts ? entry.members.length : entry.count;
     const cover = isSeries ? series.cover || post.thumb || post.preview : post.thumb || post.preview;
+    const coverHdSrc = post.preview || post.full || '';
+    const coverHd = coverHdSrc && coverHdSrc !== cover && !hdBlocked(coverHdSrc) ? hdImgUrl(coverHdSrc, post.source) : '';
+    const cAnim = isAnimatedPost(post);
+    const cKey = post.uid || `${post.source}:${post.id}`;
     const title = isSeries ? series.title || '未命名合集' : post.title || `#${post.id}`;
     const cCopy = (post.tags || []).find((t) => t.cat === 3);
     const cChar = (post.tags || []).find((t) => t.cat === 4);
@@ -1556,11 +1592,12 @@
     return `
       <article class="card collection" ${attr} title="${esc(title)}">
         <div class="card-img">
-          <span class="collection-count">共 ${count} 张</span>
+          <span class="collection-count${cAnim ? ' with-anim' : ''}">共 ${count} 张</span>
           <span class="badge ${SRC[post.source]?.cls || ''}">${SRC[post.source]?.label || post.source}</span>
-          <span class="rating-dot ${esc(post.rating || 'g')}"></span>
+          ${ratingTag(post.rating)}
+          ${cAnim ? '<span class="anim-tag">动图</span>' : ''}
           <span class="ph">◻</span>
-          ${cover ? `<img loading="lazy" src="${imgUrl(cover, post.source)}" alt="" />` : ''}
+          ${cover ? `<img loading="lazy" decoding="async" data-cover-key="${esc(cKey)}" src="${imgUrl(cover, post.source)}"${coverHd ? ` data-hd="${esc(coverHd)}"` : ''} alt="" />` : ''}
         </div>
         <div class="card-body">
           ${cTitle ? `<div class="card-title" title="${esc(cTitle)}">${esc(cTitle)}</div>` : ''}
@@ -1569,6 +1606,34 @@
           <div class="card-meta"><span>合集 ${count} 张</span>${author ? `<span class="dot"></span><span>${esc(author)}</span>` : ''}</div>
         </div>
       </article>`;
+  }
+
+  // 等视口附近还没加载完的缩略图落定（最多 timeout），避免重建网格时把它们打断
+  function waitVisibleCoversReady(timeout = 1200) {
+    const imgs = $$('#grid .card-img img').filter((img) => {
+      if (img.complete) return false;
+      const r = img.getBoundingClientRect();
+      return r.top < innerHeight + 100 && r.bottom > -100;
+    });
+    if (!imgs.length) return Promise.resolve();
+    return new Promise((resolve) => {
+      let left = imgs.length;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve();
+      };
+      const one = () => {
+        left -= 1;
+        if (left <= 0) finish();
+      };
+      imgs.forEach((img) => {
+        img.addEventListener('load', one, { once: true });
+        img.addEventListener('error', one, { once: true });
+      });
+      setTimeout(finish, timeout);
+    });
   }
 
   async function ensureSeriesInfo() {
@@ -1588,7 +1653,10 @@
         break;
       }
     }
-    if (changed && state.view === 'search') renderCards($('#grid'), state.posts);
+    if (changed && state.view === 'search') {
+      await waitVisibleCoversReady(1200);
+      renderCards($('#grid'), state.posts);
+    }
   }
 
   function openCollection(seriesId) {
@@ -1749,10 +1817,10 @@
     }
   }
 
-  /** 按当前排序排整份列表：最新看发布时间，最热看收藏/热度；后到的源直接插回它该在的位置 */
+  /** 按当前排序排整份列表：最新看发布时间，最热/历史点赞量按服务端排好的顺序保留 */
   function cmpPosts(a, b) {
-    // 最热：顺序由服务端给（P站当日榜 / D站 order:rank / G站按评分），前端不再重排
-    if (state.sort === 'popular') return 0;
+    // 最热 / 历史点赞量：顺序由服务端按各站自己的算法排好（P站收藏、G站 score、D站 score），前端不再重排
+    if (state.sort === 'popular' || state.sort === 'likes') return 0;
     // 最新：先按「第几页」从上到下，页内严格按发布时间倒序。
     // 这样新加载的一页一定出现在下面（不会把已经看过的内容顶下去），页内三站自然交错。
     const pa = a._pg || 1;
@@ -1775,10 +1843,24 @@
     posts = (posts || []).filter(aiPass);
     const group = opts.group !== false;
     const entries = group ? groupEntries(posts) : posts.map((post) => ({ kind: 'post', post }));
+    // 重绘前记住已经加载好的封面，系列信息回来重建网格时不要把封面清空重载
+    const prevLoaded = new Map();
+    $$('img[data-cover-key]', container).forEach((img) => {
+      if (img.classList.contains('loaded') && img.naturalWidth) prevLoaded.set(img.dataset.coverKey, img.src);
+    });
     container.innerHTML = entries
       .map((e) => (e.kind === 'post' ? cardHTML(e.post) : collectionCardHTML(e)))
       .join('');
-    $$('img', container).forEach((img) => {
+    $$('img', container).forEach((img, i) => {
+      // 首屏缩略图优先拿，别等后面的图
+      if (i < 8 && 'fetchPriority' in img) img.fetchPriority = 'high';
+      if (img.dataset.coverKey && prevLoaded.has(img.dataset.coverKey)) {
+        const saved = prevLoaded.get(img.dataset.coverKey);
+        if (saved) {
+          img.src = saved;
+          if (/[?&]max=/.test(saved)) delete img.dataset.hd;
+        }
+      }
       const done = () => {
         img.classList.add('loaded');
         const ph = img.parentElement.querySelector('.ph');
@@ -1796,6 +1878,116 @@
         }
       });
     });
+    setupHdCovers(container);
+  }
+
+  // 封面分两阶段：先让本页缩略图全部加载完，再启动高清队列（靠近视口才拉高清）
+  const hdQueue = [];
+  let hdActive = 0;
+  const HD_CONCURRENCY = 3; // 高清图最多同时拉 3 张，避免把搜索请求/缩略图挤慢
+  function pumpHdQueue() {
+    while (hdActive < HD_CONCURRENCY && hdQueue.length) {
+      const img = hdQueue.shift();
+      if (!img || !img.isConnected || img.dataset.hdStarted || !img.dataset.hd) continue;
+      img.dataset.hdStarted = '1';
+      hdActive += 1;
+      const pre = new Image();
+      pre.decoding = 'async';
+      if ('fetchPriority' in pre) pre.fetchPriority = 'low';
+      let finished = false;
+      const finish = () => {
+        if (finished) return;
+        finished = true;
+        hdActive = Math.max(0, hdActive - 1);
+        pumpHdQueue();
+      };
+      pre.onload = async () => {
+        if (img.isConnected && !img.dataset.failed) {
+          // 源站给的高清图和缩略图一样大或更小时不替换
+          const sameOrSmaller = pre.naturalWidth && img.naturalWidth && pre.naturalWidth <= img.naturalWidth && pre.naturalHeight <= img.naturalHeight;
+          if (!sameOrSmaller) {
+            try {
+              if (pre.decode) await pre.decode();
+            } catch {
+              /* 解码失败也用已下载好的图，总比空白强 */
+            }
+            if (img.isConnected && !img.dataset.failed) {
+              // 高清图作为上层叠加上去，原缩略图一直留在下面，换图过程中不会出现空白
+              const old = img.parentElement.querySelector('img.hd-img');
+              if (old) old.remove();
+              pre.className = 'hd-img loaded';
+              pre.alt = '';
+              pre.setAttribute('aria-hidden', 'true');
+              pre.addEventListener('error', () => pre.remove(), { once: true });
+              img.parentElement.appendChild(pre);
+            }
+          }
+        }
+        finish();
+      };
+      pre.onerror = finish; // 太大被服务端拒绝 / 源图失效：保留缩略图
+      pre.src = img.dataset.hd;
+    }
+  }
+  function upgradeCoverToHd(img) {
+    if (!img || img.dataset.hdStarted || img.dataset.hdQueued || !img.dataset.hd) return;
+    const conn = navigator.connection;
+    if (conn && (conn.saveData || /^(slow-2g|2g)$/.test(conn.effectiveType || ''))) return;
+    img.dataset.hdQueued = '1';
+    hdQueue.push(img);
+    pumpHdQueue();
+  }
+  function whenBaseLoaded(img, cb) {
+    if (!img) return;
+    if (img.complete) return cb();
+    let fired = false;
+    const go = () => {
+      if (fired) return;
+      fired = true;
+      cb();
+    };
+    img.addEventListener('load', go, { once: true });
+    img.addEventListener('error', go, { once: true });
+  }
+  function setupHdCovers(container) {
+    const imgs = $$('img[data-hd]', container);
+    if (!imgs.length) return;
+    if (!('IntersectionObserver' in window)) {
+      imgs.forEach((img) => whenBaseLoaded(img, () => upgradeCoverToHd(img)));
+      return;
+    }
+    const batch = { ready: false, released: false, pending: new Set(), waiting: [], timer: null };
+    const release = () => {
+      if (batch.released) return;
+      batch.released = true;
+      batch.ready = true;
+      clearTimeout(batch.timer);
+      for (const img of batch.waiting) whenBaseLoaded(img, () => upgradeCoverToHd(img));
+      batch.waiting = [];
+    };
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const en of entries) {
+          if (!en.isIntersecting) continue;
+          const img = en.target;
+          io.unobserve(img);
+          if (batch.ready) {
+            whenBaseLoaded(img, () => upgradeCoverToHd(img));
+            continue;
+          }
+          batch.waiting.push(img);
+          batch.pending.add(img);
+          whenBaseLoaded(img, () => {
+            batch.pending.delete(img);
+            if (!batch.pending.size) release();
+          });
+        }
+      },
+      { rootMargin: '220px 0px' }
+    );
+    // 某张缩略图太慢也不无限等：2.5 秒后放行，但每张仍要等自己的缩略图完成才换高清
+    batch.timer = setTimeout(release, 2500);
+    imgs.forEach((img) => io.observe(img));
   }
 
   function pushRecent(q) {
@@ -1891,8 +2083,9 @@
     if (p.pageCount || p.extra?.pageCount) chips.push(`<span class="meta-chip">${p.extra?.pageCount || p.pageCount} 页</span>`);
     if (p.favorites != null) chips.push(`<span class="meta-chip">♥ ${Number(p.favorites).toLocaleString()}</span>`);
     if (p.score != null) chips.push(`<span class="meta-chip">分数 ${p.score}</span>`);
-    const r = p.rating || 'g';
+    const r = ratingLevel(p.rating);
     chips.push(`<span class="meta-chip ${r === 'e' ? 'warn' : ''}">${esc(RATING_TEXT[r] || r)}</span>`);
+    if (isAnimatedPost(p)) chips.push('<span class="meta-chip">动图</span>');
     if (p.extra?.isAI || p.extra?.ai) chips.push(`<span class="meta-chip warn">AI 生成</span>`);
     return chips.join('');
   }
@@ -2848,7 +3041,7 @@
   async function loadFavorites() {
     try {
       const data = await api('/api/favorites');
-      state.favorites = data.items || [];
+      state.favorites = (data.items || []).filter((f) => !isVideoUrl(f.preview) && !isVideoUrl(f.thumb) && !isVideoUrl(f.full));
       $('#favCount').textContent = state.favorites.length;
     } catch {
       state.favorites = [];
@@ -2857,7 +3050,7 @@
 
   function renderFavorites() {
     const grid = $('#favGrid');
-    const items = state.favorites;
+    const items = state.favorites.filter((f) => !isVideoUrl(f.preview) && !isVideoUrl(f.thumb) && !isVideoUrl(f.full));
     renderCards(grid, items, { group: false });
     $('#favEmpty').hidden = items.length > 0;
     $('#favTotal').textContent = `${items.length} 张`;
@@ -3530,7 +3723,7 @@
       }
       // 新作品挤到最前面
       state.posts = fresh.concat(state.posts);
-      if (state.sort !== 'popular') {
+      if (state.sort !== 'popular' && state.sort !== 'likes') {
         // 最新排序：新图直接塞到卡片区最前面，不用等用户点
         const keep = window.scrollY;
         renderCards($('#grid'), state.posts);

@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20261210a" />
+<link rel="stylesheet" href="/styles.css?v=20270101a" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,18 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.9</b>
+            <ul>
+              <li>卡片封面分两阶段加载：先缩略图，等本页缩略图完成后才加载高清预览；高清失败或超过 6MB 保留缩略图</li>
+              <li>修复封面丢失：高清改为叠层淡入、合集信息异步重绘时保留已加载封面</li>
+              <li>动图封面右下角新增「动图」标签（GIF / P站うごイラ）；视频文件（mp4/webm 等）仍不读取</li>
+              <li>历史点赞量排序：P站按累计收藏数、G站按 score、D站按 score，各站使用自己的算法</li>
+              <li>分级筛选改为四档：全部分级 / 全年龄 / 敏感 / R18；卡片角标改为对应的绿色 / 黄色 / 红色文字标签</li>
+              <li>搜索框修复双 X；多标签支持用空格或 / 分隔（如 face_focus/cowboy_shot）</li>
+              <li>加载优化：首屏缩略图优先、高清队列并发 3、图片缓存内存索引与流式返回、失败重试缩减到 3 次</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.8</b>
             <ul>
@@ -175,7 +187,7 @@
       <div class="search-wrap">
         <svg class="search-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
         <input id="searchInput" type="search" autocomplete="off" spellcheck="false"
-               placeholder="搜索标签 / 关键词；多个标签用空格分隔（同时满足），例如：face_focus cowboy_shot" />
+               placeholder="搜索标签 / 关键词；多个标签用空格或 / 分隔（同时满足），例如：face_focus / cowboy_shot" />
         <button class="clear-btn" id="clearBtn" hidden>×</button>
         <div class="suggest" id="suggest" hidden></div>
       </div>
@@ -204,12 +216,14 @@
         <button class="btn ghost small refresh-btn" id="refreshBtn" title="检查有没有新作品"><svg viewBox="0 0 24 24" class="ico"><path d="M21 12a9 9 0 1 1-2.6-6.4"/><path d="M21 3v6h-6"/></svg>刷新</button>
         <select id="ratingSel" title="内容分级">
           <option value="all">全部分级</option>
-          <option value="safe">安全内容</option>
-          <option value="nsfw">仅 R18</option>
+          <option value="g">全年龄</option>
+          <option value="s">敏感</option>
+          <option value="e">R18</option>
         </select>
         <select id="sortSel" title="排序">
           <option value="new">最新</option>
           <option value="popular">热门</option>
+          <option value="likes" title="按各站累计点赞 / 收藏量排序">历史点赞量</option>
         </select>
         <button class="btn ghost small" id="densityBtn" title="切换卡片密度">紧密</button>
         <button class="btn ghost" id="workbenchBtn">提示词工作台</button>
@@ -767,6 +781,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20261210a"></script>
+<script src="/app.js?v=20270101a"></script>
 </body>
 </html>

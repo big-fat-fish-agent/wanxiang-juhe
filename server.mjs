@@ -22,7 +22,7 @@ import { fetchRaw, fetchJSON, SourceError, mapPool } from './lib/net.mjs';
 import { invertImage, fetchImage } from './lib/inversion.mjs';
 import { parseGenerationInfo } from './lib/pnginfo.mjs';
 import { stealthInfo } from './lib/stealth.mjs';
-import { danbooruWhoami } from './lib/sources.mjs';
+import { danbooruWhoami, isVideoPost } from './lib/sources.mjs';
 import {
   listDatasources,
   addDatasource,
@@ -70,6 +70,31 @@ const PORT = Number(process.env.PORT || cfg.port || 8787);
 const PUBLIC_DIR = path.join(ROOT, 'public');
 const FAV_FILE = path.join(DATA_DIR, 'favorites.json');
 const IMG_DIR = path.join(CACHE_DIR, 'img');
+let imgCacheIndex = null; // 文件名索引：避免每个图片请求都 readdirSync 整个缓存目录
+
+function rebuildImgCacheIndex() {
+  imgCacheIndex = new Map();
+  let files = [];
+  try {
+    files = fs.readdirSync(IMG_DIR);
+  } catch {
+    return;
+  }
+  for (const f of files) {
+    const m = /^([0-9a-f]{40})\.[a-z0-9]+$/i.exec(f);
+    if (m) imgCacheIndex.set(m[1], f);
+  }
+}
+
+function imgCacheFind(hash) {
+  if (!imgCacheIndex) rebuildImgCacheIndex();
+  return imgCacheIndex.get(hash) || null;
+}
+
+function imgCacheRemember(hash, ext) {
+  if (!imgCacheIndex) rebuildImgCacheIndex();
+  imgCacheIndex.set(hash, `${hash}.${ext}`);
+}
 let tagCatCache = { mtime: 0, data: null };
 
 /* ------------------------------------------------------------ 小工具 */
@@ -304,6 +329,7 @@ function clearImgCache() {
   };
   walk(IMG_DIR);
   fs.mkdirSync(IMG_DIR, { recursive: true });
+  imgCacheIndex = null;
   return { removed, freedBytes: before.bytes, files: before.files };
 }
 
@@ -407,7 +433,7 @@ function imgSlot() {
   });
 }
 
-async function proxyImage(req, res, target, srcHint) {
+async function proxyImage(req, res, target, srcHint, maxBytes = 0) {
   let url;
   try {
     url = new URL(target);
@@ -419,17 +445,33 @@ async function proxyImage(req, res, target, srcHint) {
   if (!rule) return sendError(res, 403, '不允许的图片域名: ' + url.hostname);
 
   const hash = crypto.createHash('sha1').update(target).digest('hex');
-  const hit = fs.readdirSync(IMG_DIR).find((f) => f.startsWith(hash + '.'));
+  const hit = imgCacheFind(hash);
   if (hit) {
     const file = path.join(IMG_DIR, hit);
     const ext = path.extname(hit).slice(1) || 'jpg';
-    const data = fs.readFileSync(file);
+    let size = 0;
+    try {
+      size = fs.statSync(file).size;
+    } catch {
+      return sendError(res, 404, '缓存文件不存在');
+    }
+    if (maxBytes && size > maxBytes) return sendError(res, 413, '图片太大，跳过加载高清');
     res.writeHead(200, {
       'Content-Type': MIME['.' + ext] || 'image/jpeg',
-      'Content-Length': data.length,
+      'Content-Length': size,
       'Cache-Control': 'public, max-age=604800, immutable',
     });
-    return res.end(data);
+    // 流式返回，避免每次缓存命中都把几 MB 图片整个读进内存阻塞事件循环
+    const stream = fs.createReadStream(file);
+    stream.on('error', () => {
+      try {
+        res.destroy();
+      } catch {
+        /* ignore */
+      }
+    });
+    stream.pipe(res);
+    return;
   }
 
   // 三站图床各自独立（无法统一），这里按「该站最快的域名」抓，失败再换备用域名
@@ -464,6 +506,7 @@ async function proxyImage(req, res, target, srcHint) {
     const candidates = pixivMirror && url.hostname.endsWith('pximg.net') ? [...mirrors, url] : [url, ...mirrors];
     let upstream = null;
     let lastErr = null;
+    let tooLarge = false;
     for (const cand of candidates) {
       const release = await imgSlot();
       const isDonmaiCand = cand.hostname.endsWith('donmai.us');
@@ -487,13 +530,17 @@ async function proxyImage(req, res, target, srcHint) {
         try {
           upstream = await fetchRaw(cand.href, {
             timeout: 20000,
-            maxBytes: 40 * 1024 * 1024,
+            maxBytes: maxBytes || 40 * 1024 * 1024,
             retries: 0,
             headers,
           });
         } catch (e) {
           lastErr = e;
           upstream = null;
+          if (/响应过大/.test(String((e && e.message) || ''))) {
+            tooLarge = true;
+            break;
+          }
         }
         if (upstream && upstream.status < 400) {
           // Cloudflare 挑战页也是 200，但类型是 text/html，要当失败处理
@@ -509,12 +556,16 @@ async function proxyImage(req, res, target, srcHint) {
         upstream = null;
       }
       release();
+      if (tooLarge) break;
       if (upstream) break;
     }
+    if (tooLarge) return sendError(res, 413, '图片太大，跳过加载高清');
     if (!upstream) throw lastErr || new Error('图床全部失败');
+    if (maxBytes && upstream.buffer.length > maxBytes) return sendError(res, 413, '图片太大，跳过加载高清');
     const type = String(upstream.headers.get('content-type') || 'image/jpeg').split(';')[0];
     const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : type.includes('gif') ? 'gif' : 'jpg';
     fs.writeFileSync(path.join(IMG_DIR, `${hash}.${ext}`), upstream.buffer);
+    imgCacheRemember(hash, ext);
     res.writeHead(200, {
       'Content-Type': type,
       'Content-Length': upstream.buffer.length,
@@ -522,6 +573,7 @@ async function proxyImage(req, res, target, srcHint) {
     });
     res.end(upstream.buffer);
   } catch (err) {
+    if (/响应过大/.test(String((err && err.message) || ''))) return sendError(res, 413, '图片太大，跳过加载高清');
     sendError(res, 502, '图片下载失败：' + err.message);
   }
 }
@@ -529,10 +581,12 @@ async function proxyImage(req, res, target, srcHint) {
 /* ------------------------------------------------------------ 搜索聚合 */
 
 function ratingPass(post, filter) {
-  if (filter === 'all') return true;
+  if (!filter || filter === 'all') return true;
   const r = post.rating;
-  if (filter === 'safe') return r === 'g' || r === 's';
-  if (filter === 'nsfw') return r === 'q' || r === 'e';
+  // 与卡片展示的三档一致：g=全年龄；s/q 都显示为敏感；e=R18
+  if (filter === 'g' || filter === 'safe') return r === 'g';
+  if (filter === 's') return r === 's' || r === 'q';
+  if (filter === 'e' || filter === 'nsfw') return r === 'e';
   return true;
 }
 
@@ -559,7 +613,23 @@ function blacklisted(post, words) {
   });
 }
 
-function sortPosts(posts, sort) {
+/** 历史点赞量：每个站用自己的累计指标排序，不做跨站统一换算 */
+const LIKE_SORT = {
+  // P站：累计收藏数（total_bookmarks）
+  pixiv: (a, b) => (Number(b.favorites) || 0) - (Number(a.favorites) || 0),
+  // G站：累计评分（score）
+  gelbooru: (a, b) => (Number(b.score) || 0) - (Number(a.score) || 0),
+  // D站：累计评分（score），同分再看收藏数（fav_count）
+  danbooru: (a, b) =>
+    (Number(b.score) || 0) - (Number(a.score) || 0) ||
+    (Number(b.favorites) || 0) - (Number(a.favorites) || 0),
+};
+
+function sortPosts(posts, sort, source) {
+  if (sort === 'likes') {
+    const cmp = LIKE_SORT[source];
+    return cmp ? posts.sort(cmp) : posts;
+  }
   if (sort === 'popular') {
     return posts.sort((a, b) => (b.favorites || b.score || 0) - (a.favorites || a.score || 0));
   }
@@ -574,7 +644,7 @@ function isAiPost(p) {
 }
 
 function interleave(results, sort) {
-  const buckets = results.map((r) => sortPosts([...(r.posts || [])], sort));
+  const buckets = results.map((r) => sortPosts([...(r.posts || [])], sort, r.source));
   const out = [];
   let alive = true;
   while (alive) {
@@ -590,7 +660,7 @@ function interleave(results, sort) {
   return out;
 }
 
-const SRC_ATTEMPTS = 5;
+const SRC_ATTEMPTS = 3;
 const SRC_TRY_TIMEOUT = 20000;
 
 function withTryTimeout(promise, ms, label) {
@@ -616,7 +686,9 @@ async function searchSource(source, opts) {
   let lastErr = null;
   // 分段请求（gmode）只试 2 次：翻页不该等 5×20 秒
   const attempts = opts && opts.gmode ? 1 : SRC_ATTEMPTS;
+  let tried = 0;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    tried = attempt;
     await throttle(source);
     try {
       const out = await withTryTimeout(
@@ -629,11 +701,16 @@ async function searchSource(source, opts) {
         SRC_TRY_TIMEOUT,
         source
       );
+      // 兜底：任何来源返回的视频帖都不进入前端读取范围
+      if (Array.isArray(out.posts)) out.posts = out.posts.filter((p) => !isVideoPost(p));
       return { source, ok: true, ms: Date.now() - started, ...out };
     } catch (err) {
       lastErr = err;
       const msg = String((err && err.message) || '');
       if (/40[13]|unauthor|forbidden|api_key/i.test(msg)) break;
+      if (err && (err.status === 401 || err.status === 403)) break;
+      // 超时不反复等：一次 20 秒已经够久，紧接着重试只会让页面更慢
+      if (err && err.timeout) break;
       await new Promise((r) => setTimeout(r, 300));
     }
   }
@@ -641,9 +718,9 @@ async function searchSource(source, opts) {
     source,
     ok: false,
     ms: Date.now() - started,
-    attempts: SRC_ATTEMPTS,
-    error: `连接失败（已重试 ${attempts} 次）`,
-    hint: lastErr && lastErr.timeout ? '每次等 20 秒仍没连上，检查代理/网络后再试' : (lastErr && lastErr.hint) || '检查代理或网络',
+    attempts: tried,
+    error: `连接失败（已尝试 ${tried} 次）`,
+    hint: lastErr && lastErr.timeout ? '等待 20 秒仍没连上，检查代理/网络后再试' : (lastErr && lastErr.hint) || '检查代理或网络',
     posts: [],
   };
 }
@@ -1166,7 +1243,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.8', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.9', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
@@ -1285,12 +1362,15 @@ const server = http.createServer(async (req, res) => {
     // 用户有请求 → 后台融合让路
 
     if (pathname === '/api/search' && req.method === 'GET') {
-      const q = (url.searchParams.get('q') || '').trim();
+      // 搜索框里的 / 也当多标签分隔符（@作者 模式保持原样）
+      const rawQ = (url.searchParams.get('q') || '').trim();
+      const q = rawQ.startsWith('@') ? rawQ : rawQ.replace(/\//g, ' ').replace(/\s+/g, ' ');
       const page = Math.max(1, Number(url.searchParams.get('page') || 1));
       // 作者模式：点作者名进来，或搜索框里用 @名字
       const artist = (url.searchParams.get('artist') || '').trim();
       const artistId = (url.searchParams.get('artistId') || '').trim();
-      const sort = url.searchParams.get('sort') === 'popular' ? 'popular' : 'new';
+      const sortParam = url.searchParams.get('sort');
+      const sort = sortParam === 'popular' || sortParam === 'likes' ? sortParam : 'new';
   // P站 翻页锚点：客户端把当前已加载的最小作品 id 传上来，服务端只返回比它更早的
   const pbefore = String(url.searchParams.get('pbefore') || '').replace(/\D/g, '');
   // P站 已加载数量：服务端从附近 offset 开始扫，避免每次都从第 0 页找起
@@ -1414,6 +1494,13 @@ const server = http.createServer(async (req, res) => {
             }
             if (sort === 'popular' && source === 'gelbooru') {
               useQ = [useQ, 'score:>=50'].filter(Boolean).join(' ');
+            }
+            // 历史点赞量：用各站原生的累计热度排序；P站没有该排序参数，由适配器按收藏数本地排
+            if (sort === 'likes' && source === 'danbooru') {
+              useQ = [useQ, 'order:score'].filter(Boolean).join(' ');
+            }
+            if (sort === 'likes' && source === 'gelbooru') {
+              useQ = [useQ, 'sort:score'].filter(Boolean).join(' ');
             }
             // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
             const perLimit = aiMode === 'only' && source !== 'pixiv' ? 100 : conditions.length ? 60 : 20;
@@ -1557,6 +1644,7 @@ const server = http.createServer(async (req, res) => {
           : source === 'gelbooru'
             ? await gelbooru.detail({ id, cfg: conf.gelbooru })
             : await danbooru.detail({ id, cfg: conf.danbooru });
+      if (isVideoPost(post)) return sendError(res, 404, '视频内容不在万象聚合的读取范围');
       return sendJSON(res, 200, { post: { ...post, uid: `${source}:${id}` } });
     }
 
@@ -1815,7 +1903,9 @@ const server = http.createServer(async (req, res) => {
     if (pathname === '/api/img' && req.method === 'GET') {
       const target = url.searchParams.get('u');
       if (!target) return sendError(res, 400, '缺少参数 u');
-      return proxyImage(req, res, target, url.searchParams.get('src') || '');
+      const maxRaw = Number(url.searchParams.get('max'));
+      const maxBytes = Number.isFinite(maxRaw) && maxRaw > 0 ? Math.min(maxRaw, 40 * 1024 * 1024) : 0;
+      return proxyImage(req, res, target, url.searchParams.get('src') || '', maxBytes);
     }
 
     if (pathname === '/api/cache/stats' && req.method === 'GET') {
@@ -1982,18 +2072,19 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/favorites' && req.method === 'GET') {
-      return sendJSON(res, 200, { items: readFavorites() });
+      return sendJSON(res, 200, { items: readFavorites().filter((f) => !isVideoPost(f)) });
     }
 
     if (pathname === '/api/favorites' && req.method === 'POST') {
       const body = await readBody(req);
+      if (isVideoPost(body)) return sendError(res, 400, '视频内容不在万象聚合的读取范围');
       const list = readFavorites();
       const key = String(body.uid || `${body.source}:${body.id}`);
       const idx = list.findIndex((f) => f.uid === key);
       if (idx >= 0) list.splice(idx, 1);
       else list.unshift({ ...body, uid: key, savedAt: new Date().toISOString() });
       writeFavorites(list);
-      return sendJSON(res, 200, { items: list, toggled: idx >= 0 ? 'removed' : 'added' });
+      return sendJSON(res, 200, { items: list.filter((f) => !isVideoPost(f)), toggled: idx >= 0 ? 'removed' : 'added' });
     }
 
     if (pathname === '/api/favorites/remove' && req.method === 'POST') {

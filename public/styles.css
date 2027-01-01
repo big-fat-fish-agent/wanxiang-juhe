@@ -34,6 +34,10 @@ body {
 svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input, select, textarea { font: inherit; color: inherit; }
+/* 隐藏浏览器为 type=search 自带的清除按钮，避免和自定义 clear-btn 叠成双 X */
+input[type="search"]::-webkit-search-cancel-button,
+input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; display: none; }
+input[type="search"]::-ms-clear { display: none; }
 a { color: var(--accent-dark); text-decoration: none; }
 .hidden { display: none !important; }
 [hidden] { display: none !important; }
@@ -226,6 +230,8 @@ select:focus { outline: none; border-color: var(--accent); }
 .card-img { position: relative; aspect-ratio: var(--card-ratio, 1 / 1); background: #f2f5f6; overflow: hidden; }
 .card-img img { width: 100%; height: 100%; object-fit: cover; object-position: center 22%; display: block; opacity: 0; transition: opacity .25s; }
 .card-img img.loaded { opacity: 1; }
+.card-img img.hd-img { position: absolute; inset: 0; z-index: 1; opacity: 0; pointer-events: none; }
+.card-img img.hd-img.loaded { opacity: 1; transition: opacity .2s ease; }
 .card-img .ph { position: absolute; inset: 0; display: grid; place-items: center; color: #c3ccd2; font-size: 22px; }
 .ph-text {
   position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
@@ -241,9 +247,24 @@ select:focus { outline: none; border-color: var(--accent); }
 .badge.pixiv { background: rgba(0, 150, 250, .92); }
 .badge.gelbooru { background: rgba(232, 163, 61, .95); }
 .badge.danbooru { background: rgba(180, 105, 60, .95); }
-.rating-dot { position: absolute; top: 8px; right: 8px; z-index: 2; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px rgba(255,255,255,.75); }
-.rating-dot.g { background: #22c55e; } .rating-dot.s { background: #3b82f6; }
-.rating-dot.q { background: #f59e0b; } .rating-dot.e { background: #ef4444; }
+.rating-tag {
+  position: absolute; top: 7px; right: 7px; z-index: 2;
+  font-size: 10px; font-weight: 700; letter-spacing: .3px; line-height: 1.4;
+  color: #fff; padding: 2px 7px; border-radius: 6px; white-space: nowrap;
+  background: rgba(0, 0, 0, .55); backdrop-filter: blur(4px);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .18); pointer-events: none;
+}
+.rating-tag.g { background: rgba(22, 163, 74, .94); }
+.rating-tag.s { background: rgba(234, 179, 8, .96); color: #3b2b00; }
+.rating-tag.e { background: rgba(220, 38, 38, .94); }
+.anim-tag {
+  position: absolute; right: 7px; bottom: 7px; z-index: 2;
+  font-size: 10px; font-weight: 700; letter-spacing: .3px; line-height: 1.4;
+  color: #fff; padding: 2px 7px; border-radius: 6px; white-space: nowrap;
+  background: rgba(20, 184, 166, .95);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, .22); pointer-events: none;
+}
+.collection-count.with-anim { right: 62px; }
 .card-body { padding: var(--card-body-pad, 7px 8px 8px); }
 .card-title { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 17px; }
 .card-meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10.5px; margin-top: 2px; }
