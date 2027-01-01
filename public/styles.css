@@ -256,13 +256,12 @@ select:focus { outline: none; border-color: var(--accent); }
 .rating-tag.s { background: rgba(234, 179, 8, .96); color: #3b2b00; }
 .rating-tag.e { background: rgba(220, 38, 38, .94); }
 .anim-tag {
-  position: absolute; right: 7px; bottom: 7px; z-index: 2;
+  position: absolute; left: 7px; bottom: 7px; z-index: 2;
   font-size: 10px; font-weight: 700; letter-spacing: .3px; line-height: 1.4;
   color: #fff; padding: 2px 7px; border-radius: 6px; white-space: nowrap;
   background: rgba(20, 184, 166, .95);
   box-shadow: 0 1px 3px rgba(0, 0, 0, .22); pointer-events: none;
 }
-.collection-count.with-anim { right: 62px; }
 .card-body { padding: var(--card-body-pad, 7px 8px 8px); }
 .card-title { font-size: 12px; color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-height: 17px; }
 .card-meta { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 10.5px; margin-top: 2px; }

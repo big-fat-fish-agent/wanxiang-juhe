@@ -1608,7 +1608,7 @@
     return `
       <article class="card collection" ${attr} title="${esc(title)}">
         <div class="card-img">
-          <span class="collection-count${cAnim ? ' with-anim' : ''}">共 ${count} 张</span>
+          <span class="collection-count">共 ${count} 张</span>
           <span class="badge ${SRC[post.source]?.cls || ''}">${SRC[post.source]?.label || post.source}</span>
           ${ratingTag(post.rating)}
           ${cAnim ? '<span class="anim-tag">动图</span>' : ''}
