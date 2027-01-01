@@ -1243,7 +1243,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.9', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.10', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
@@ -1463,6 +1463,13 @@ const server = http.createServer(async (req, res) => {
       const runFetch = async (override) =>
         Promise.all(
           sources.map(async (source) => {
+            // 分级筛选与站点能力不匹配时直接跳过，别白请求、也别显示成加载失败
+            if (source === 'gelbooru' && (rating === 's' || rating === 'e')) {
+              return { source, ok: true, skipped: true, ms: 0, posts: [], total: 0, hasMore: false, note: 'safebooru 仅全年龄，当前分级已跳过' };
+            }
+            if (source === 'pixiv' && rating === 's') {
+              return { source, ok: true, skipped: true, ms: 0, posts: [], total: 0, hasMore: false, note: 'P站没有敏感分级，当前分级已跳过' };
+            }
             let useQ;
             if (source === 'pixiv') {
               // P站：搜索词 + 所有选中标签的日文/中文/英文写法
@@ -1503,7 +1510,8 @@ const server = http.createServer(async (req, res) => {
               useQ = [useQ, 'sort:score'].filter(Boolean).join(' ');
             }
             // 三站每页配额拉平（各 20 张）：避免某一站数量压过其它站，整页只剩它
-            const perLimit = aiMode === 'only' && source !== 'pixiv' ? 100 : conditions.length ? 60 : 20;
+            // 分级筛选会筛掉一部分结果，单页多取一点候选，避免翻好几页才凑够一屏
+            const perLimit = aiMode === 'only' && source !== 'pixiv' ? 100 : conditions.length || rating !== 'all' ? 60 : 20;
             const gmode = source === 'gelbooru' ? String(url.searchParams.get('gmode') || '') : '';
             const aiTagName = source === 'pixiv' ? 'AI' : source === 'danbooru' ? 'ai-generated' : 'ai_generated';
             const aiTagAdded = aiMode === 'only' && useQ.split(' ').includes(aiTagName);

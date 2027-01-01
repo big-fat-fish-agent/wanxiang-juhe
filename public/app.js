@@ -450,7 +450,7 @@
       : '';
     // 源没挂但降级了（例如 G站 太慢临时改用 safebooru）：用黄色药丸说清楚
     const notePills = Object.entries(data.sources || {})
-      .filter(([, v]) => v.ok && v.note)
+      .filter(([, v]) => v.ok && v.note && !v.skipped)
       .map(
         ([k, v]) =>
           `<span class="pill warn" title="${esc(v.note)}">${esc(SRC[k]?.label || k)}：${esc(String(v.note).slice(0, 40))}${String(v.note).length > 40 ? '…' : ''}</span>`
@@ -472,10 +472,13 @@
       .map((k) => {
         const info = (data.sources || {})[k] || {};
         const n = (data.posts || []).filter((x) => x.source === k).length;
-        const ok = info.ok !== false && n > 0;
+        const failed = info.ok === false;
+        const skipped = Boolean(info.skipped);
+        const label = failed ? '加载失败' : skipped ? '已跳过' : n > 0 ? '加载完成' : '无匹配';
+        const cls = failed ? 'bad' : skipped ? '' : n > 0 ? 'good' : '';
         const why = info.error || info.note || '';
-        const tip = `${SRC_NAME[k]} ${ok ? '加载成功' : '加载失败'} · 这一页返回 ${n} 张${why ? ' · ' + why : ''}`;
-        return `<span class="pill ${ok ? 'good' : 'bad'}" title="${esc(tip)}">${SRC_NAME[k]} ${ok ? '加载完成' : '加载失败'}</span>`;
+        const tip = `${SRC_NAME[k]} ${label} · 这一页返回 ${n} 张${why ? ' · ' + why : ''}`;
+        return `<span class="pill ${cls}" title="${esc(tip)}">${SRC_NAME[k]} ${label}</span>`;
       })
       .join('');
     $('#statusline').innerHTML = `${cachedPill}${perSrc}${pills}${notePills}${relaxPill}<span>共 ${state.posts.length} 张 · 第 ${page} 页 · ${data.took}ms${endMark}</span>`;
@@ -746,7 +749,13 @@
       } else {
         // 搜索最多等 60 秒、失败重试 2 次，避免上游卡住时一直转圈
         let data = await api('/api/search?' + searchParams(page), { retries: 2, signal: AbortSignal.timeout(180000) });
-        let missing = [...state.sources].filter((k) => !((data.sources || {})[k] && Number((data.sources || {})[k].count) > 0));
+        const sourceMissing = (src, d = data) => {
+          const info = (d.sources || {})[src];
+          if (!info) return true;
+          if (info.skipped) return false; // 主动跳过不是失败
+          return info.ok === false;
+        };
+        let missing = [...state.sources].filter((k) => sourceMissing(k, data));
         // 原子请求里某个站没回来：单独补拉这个站（最多两轮），把结果并进这一页
         for (let round = 0; append && missing.length && round < 2; round += 1) {
           await new Promise((r) => setTimeout(r, 400));
@@ -766,7 +775,7 @@
               /* 补不到就继续下一轮 */
             }
           }
-          missing = [...state.sources].filter((k) => !((data.sources || {})[k] && Number((data.sources || {})[k].count) > 0));
+          missing = [...state.sources].filter((k) => sourceMissing(k, data));
         }
         if (append && missing.length) {
           // 这一页只回来一个站：再要一次（换 nocache），仍不行就照实渲染
@@ -775,7 +784,7 @@
           retryParams.set('retry', '1');
           try {
             const again = await api('/api/search?' + retryParams, { retries: 1, signal: AbortSignal.timeout(180000) });
-            if (![...state.sources].some((k) => !((again.sources || {})[k] && Number((again.sources || {})[k].count) > 0))) data = again;
+            if (![...state.sources].some((k) => sourceMissing(k, again))) data = again;
             else toast('这一页缺了 ' + missing.map((k) => (k === 'pixiv' ? 'P站' : k === 'danbooru' ? 'D站' : 'G站')).join('/') + '（多半是源站限流），已重试一次', 4500);
           } catch {
             /* 保持原结果 */
@@ -786,6 +795,7 @@
         if (append) {
           const have = new Set(state.posts.map((x) => x.uid));
           for (const src of state.sources) {
+            if (data.sources?.[src]?.skipped) continue;
             let fresh = (data.posts || []).filter((x) => x.source === src && !have.has(x.uid)).length;
             if (fresh >= 5) continue;
             for (let extra = 1; extra <= 3 && fresh < 5; extra += 1) {
@@ -842,7 +852,8 @@
     if (!append) ensureRows(5).then(() => ensureSeriesInfo());
     else ensureSeriesInfo();
     // 后台被动预取：首屏后预取 5 页；翻页后只补 2 页（避免和用户的下一次翻页抢带宽/触发限流）
-    setTimeout(() => prefetchAhead(page + 1, page + (append ? 2 : 5)), append ? 600 : 300);
+    const ahead = append ? 2 : state.rating !== 'all' ? 2 : 5;
+    setTimeout(() => prefetchAhead(page + 1, page + ahead), append ? 600 : 300);
     // 开着 AI 过滤但这一轮没凑够 100 张：自动继续翻页补
     if (state.aiFilter !== 'all' && !state.loading) fillAi();
   }

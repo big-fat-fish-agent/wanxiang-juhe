@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20270101a" />
+<link rel="stylesheet" href="/styles.css?v=20270101b" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,15 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.10</b>
+            <ul>
+              <li>修复 P站 R-18 分级映射错误（x_restrict=1 被当成敏感），R18 筛选现在能正确拿到 P站结果</li>
+              <li>分级筛选会跳过不可能命中的源：safebooru 只全年龄、P站没有敏感档时不再白请求；状态显示「已跳过 / 无匹配」而不是误报「加载失败」</li>
+              <li>R18 / 敏感筛选时单页多取候选，减少自动翻页次数；仅 D 站 R18 不再因为删帖少一条就提前显示到底</li>
+              <li>前端不再对「已跳过 / 正常返回 0 张」的源反复补拉重试，降低限流和首屏等待</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.9</b>
             <ul>
@@ -781,6 +790,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20270101a"></script>
+<script src="/app.js?v=20270101b"></script>
 </body>
 </html>
