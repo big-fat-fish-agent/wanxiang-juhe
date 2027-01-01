@@ -2088,10 +2088,17 @@
   function renderDetailCollection(p) {
     const box = $('#detailCollection');
     if (!box) return;
+    const body = box.parentElement;
+    const modal = box.closest('.modal');
+    const setVisible = (v) => {
+      box.hidden = !v;
+      body?.classList.toggle('with-collection', v);
+      modal?.classList.toggle('with-collection', v);
+    };
     const list = state.viewerList || [];
     const pages = (state.pages || []).filter(Boolean);
     if (list.length < 2 && pages.length < 2) {
-      box.hidden = true;
+      setVisible(false);
       return;
     }
     if (list.length < 2) {
@@ -2125,7 +2132,7 @@
           renderDetailCollection(state.current);
         })
       );
-      box.hidden = false;
+      setVisible(true);
       const cur = $('#dcList .dc-item.current');
       if (cur) cur.scrollIntoView({ block: 'nearest' });
       return;
@@ -2159,7 +2166,7 @@
         openDetail(item.source, item.id, { list: state.viewerList, startIdx: idx, collection: state.collectionInfo });
       })
     );
-    box.hidden = false;
+    setVisible(true);
     const cur = $('#dcList .dc-item.current');
     if (cur) cur.scrollIntoView({ block: 'nearest' });
   }

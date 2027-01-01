@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20270101f" />
+<link rel="stylesheet" href="/styles.css?v=20270101g" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,13 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.15</b>
+            <ul>
+              <li>合集列表改为详情弹窗最右侧的独立一列，不再挤在右侧信息栏内；打开合集时自动加宽弹窗</li>
+              <li>列表仍按自上而下排列，窄屏下自动回退为竖向堆叠</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.14</b>
             <ul>
@@ -753,18 +760,18 @@
           <a class="btn ghost" id="authorHome" target="_blank" rel="noreferrer" hidden>作者主页</a>
           <button class="btn spell" id="spellBtn" hidden title="从原图的 pnginfo 里读 Stable Diffusion 生成参数">法术解析</button>
         </div>
-        <div class="detail-collection" id="detailCollection" hidden>
-          <div class="dc-head">
-            <div class="dc-head-text">
-              <b id="dcTitle">合集</b>
-              <span id="dcSub"></span>
-            </div>
-            <a class="dc-link" id="dcLink" target="_blank" rel="noreferrer" hidden></a>
-          </div>
-          <div class="dc-list" id="dcList"></div>
-        </div>
         <div class="tag-groups" id="tagGroups"></div>
       </div>
+      <aside class="detail-collection" id="detailCollection" hidden>
+        <div class="dc-head">
+          <div class="dc-head-text">
+            <b id="dcTitle">合集</b>
+            <span id="dcSub"></span>
+          </div>
+          <a class="dc-link" id="dcLink" target="_blank" rel="noreferrer" hidden></a>
+        </div>
+        <div class="dc-list" id="dcList"></div>
+      </aside>
     </div>
   </div>
 </div>
@@ -834,6 +841,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20270101f"></script>
+<script src="/app.js?v=20270101g"></script>
 </body>
 </html>
