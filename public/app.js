@@ -2085,6 +2085,39 @@
     return u;
   }
 
+  // 统一设置详情大图：加载完成前用遮罩盖住旧图，避免切换到未加载完的合集图时还显示上一张
+  function setViewerImage(src) {
+    const img = $('#viewerImg');
+    const overlay = $('#viewerLoading');
+    if (!img) return;
+    if (!src) {
+      img.removeAttribute('src');
+      img.style.visibility = 'hidden';
+      if (overlay) overlay.hidden = false;
+      return;
+    }
+    if (img.getAttribute('src') === src) {
+      if (img.complete && img.naturalWidth) {
+        img.style.visibility = '';
+        if (overlay) overlay.hidden = true;
+      } else if (overlay) {
+        overlay.hidden = false;
+      }
+      return;
+    }
+    if (overlay) overlay.hidden = false;
+    img.onload = () => {
+      img.style.visibility = '';
+      if (overlay) overlay.hidden = true;
+    };
+    img.onerror = () => {
+      if (overlay) overlay.hidden = true;
+      img.style.visibility = 'hidden';
+      toast('这张图被 Cloudflare 拦截，可点「打开原站」查看');
+    };
+    img.src = src;
+  }
+
   // 合集详情：先让当前图出来，再在后台低优先级预加载同组其他图，切换时直接命中缓存
   const VIEWER_PRELOAD_CONCURRENCY = 2;
   const viewerPreloadSeen = new Set();
@@ -2202,7 +2235,7 @@
           const idx = Number(el.dataset.page);
           if (!Number.isFinite(idx) || idx < 0 || idx >= pages.length) return;
           state.pageIdx = idx;
-          $('#viewerImg').src = imgUrl(pages[idx], p.source);
+          setViewerImage(imgUrl(pages[idx], p.source));
           setViewerCount();
           renderDetailCollection(state.current);
         })
@@ -2260,8 +2293,7 @@
     if (titlePill) titlePill.hidden = !((state.viewerList || []).length > 1 || pages.length > 1);
     state.pageIdx = Math.min(state.pageIdx, pages.length - 1);
     if (state.pageIdx < 0) state.pageIdx = 0;
-    $('#viewerImg').src = imgUrl(pages[state.pageIdx], p.source);
-    $('#viewerImg').onerror = () => toast('这张图被 Cloudflare 拦截，可点「打开原站」查看');
+    setViewerImage(imgUrl(pages[state.pageIdx], p.source));
     setViewerCount();
     const canNavigate = pages.length > 1 || (state.viewerList || []).length > 1;
     $('#prevImg').style.visibility = canNavigate ? 'visible' : 'hidden';
@@ -2338,7 +2370,7 @@
       $('#detailSub').textContent = '';
       $('#detailMeta').innerHTML = '';
       $('#tagGroups').innerHTML = '';
-      $('#viewerImg').removeAttribute('src');
+      setViewerImage('');
     }
     try {
       const data = await api(`/api/detail?source=${encodeURIComponent(source)}&id=${encodeURIComponent(id)}`);
@@ -2508,7 +2540,7 @@
       const next = state.pageIdx + delta;
       if (next >= 0 && next < state.pages.length) {
         state.pageIdx = next;
-        $('#viewerImg').src = imgUrl(state.pages[state.pageIdx], state.current?.source);
+        setViewerImage(imgUrl(state.pages[state.pageIdx], state.current?.source));
         setViewerCount();
         return;
       }
@@ -2522,7 +2554,7 @@
     }
     if (!state.pages.length) return;
     state.pageIdx = (state.pageIdx + delta + state.pages.length) % state.pages.length;
-    $('#viewerImg').src = imgUrl(state.pages[state.pageIdx], state.current?.source);
+      setViewerImage(imgUrl(state.pages[state.pageIdx], state.current?.source));
     setViewerCount();
   }
 

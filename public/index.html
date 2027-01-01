@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20270101i" />
+<link rel="stylesheet" href="/styles.css?v=20270101j" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,13 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.18</b>
+            <ul>
+              <li>合集内切换图片时，新图加载完成前显示「正在加载图片…」遮罩，不再继续显示上一张造成误导</li>
+              <li>加载失败时隐藏旧图并提示，不再残留上一张画面</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.17</b>
             <ul>
@@ -747,6 +754,10 @@
     <div class="modal-body">
       <div class="viewer">
         <img id="viewerImg" alt="" />
+        <div class="viewer-loading" id="viewerLoading" hidden>
+          <span class="spinner"></span>
+          <span>正在加载图片…</span>
+        </div>
         <button class="viewer-arrow prev" id="prevImg" title="上一张（←）">‹</button>
         <button class="viewer-arrow next" id="nextImg" title="下一张（→）">›</button>
         <div class="viewer-nav">
@@ -856,6 +867,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20270101i"></script>
+<script src="/app.js?v=20270101j"></script>
 </body>
 </html>

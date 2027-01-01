@@ -418,6 +418,12 @@ body.dense .card-meta { margin-top: 1px; }
 .modal-body.with-collection { grid-template-columns: minmax(0, 1.25fr) minmax(320px, .9fr) minmax(230px, .62fr); }
 .viewer { position: relative; background: #10151a; display: flex; align-items: center; justify-content: center; min-height: 320px; height: calc(100vh - 52px); max-height: calc(100vh - 52px); }
 .viewer img { max-width: 100%; max-height: 100%; display: block; object-fit: contain; }
+.viewer-loading {
+  position: absolute; inset: 0; z-index: 4; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px;
+  color: #cfd8df; font-size: 12.5px; background: #10151a;
+}
+.viewer-loading .spinner { width: 22px; height: 22px; border-color: rgba(255,255,255,.22); border-top-color: #fff; }
 .viewer-nav {
   position: absolute; bottom: 12px; left: 50%; transform: translateX(-50%);
   display: flex; align-items: center; gap: 10px; background: rgba(0,0,0,.5);
