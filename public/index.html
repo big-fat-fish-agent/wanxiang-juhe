@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20270101b" />
+<link rel="stylesheet" href="/styles.css?v=20270101c" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,13 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.11</b>
+            <ul>
+              <li>修复 D站部分「源为 Pixiv、Danbooru 未存媒体」的帖子封面与合集缩略图为空：从 source 自动推导 pximg 缩略图和 master1200 预览图</li>
+              <li>这类帖子详情页仍加载原图；卡片和合集列表也能正常显示</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.10</b>
             <ul>
@@ -790,6 +797,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20270101b"></script>
+<script src="/app.js?v=20270101c"></script>
 </body>
 </html>

@@ -1243,7 +1243,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.10', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.11', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */
