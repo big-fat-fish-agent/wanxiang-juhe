@@ -4,6 +4,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { URL } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { Readable } from 'node:stream';
+import { once } from 'node:events';
 
 import { ROOT, CACHE_DIR, DATA_DIR, getConfig, loadConfig, saveConfig, publicConfig } from './lib/config.mjs';
 import {
@@ -116,11 +119,18 @@ const MIME = {
 
 function sendJSON(res, status, obj) {
   const body = Buffer.from(JSON.stringify(obj));
-  res.writeHead(status, {
+  const headers = {
     'Content-Type': 'application/json; charset=utf-8',
     'Content-Length': body.length,
     'Cache-Control': 'no-store',
-  });
+  };
+  // 搜索结果等大 JSON 走 gzip，减少传输和解析开销
+  if (body.length > 1024 && /\bgzip\b/i.test(String(res.req?.headers?.['accept-encoding'] || ''))) {
+    const zipped = gzipSync(body, { level: 6 });
+    res.writeHead(status, { ...headers, 'Content-Encoding': 'gzip', 'Content-Length': zipped.length, Vary: 'Accept-Encoding' });
+    return res.end(zipped);
+  }
+  res.writeHead(status, headers);
   res.end(body);
 }
 
@@ -504,76 +514,162 @@ async function proxyImage(req, res, target, srcHint, maxBytes = 0) {
     const mirrors = mirrorOf(url);
     // 开了第三方镜像：镜像优先，官方 pximg 作为兜底
     const candidates = pixivMirror && url.hostname.endsWith('pximg.net') ? [...mirrors, url] : [url, ...mirrors];
-    let upstream = null;
     let lastErr = null;
     let tooLarge = false;
     for (const cand of candidates) {
       const release = await imgSlot();
-      const isDonmaiCand = cand.hostname.endsWith('donmai.us');
-      const baseHeaders = {
-        Referer: IMG_HOSTS.find((r) => r.test.test(cand.hostname))?.referer || rule.referer,
-        Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
-        ...(cand.hostname.endsWith('pximg.net') && conf.pixiv.cookie ? { Cookie: conf.pixiv.cookie } : {}),
-      };
-      // D站 图床：先匿名（公开图通常放行），失败再带 Cookie 过盾；
-      // 注意 UA 用客户端标识，别伪装浏览器，否则 CF 更容易直接挑战
-      const clientUA = `WanxiangJuhe/1.0 (by ${conf.danbooru?.login || 'anonymous'})`;
-      const attempts = isDonmaiCand
-        ? [
-            { ...baseHeaders, 'User-Agent': clientUA },
-            ...(conf.danbooru.cookie
-              ? [{ ...baseHeaders, 'User-Agent': clientUA, Cookie: conf.danbooru.cookie }]
-              : []),
-          ]
-        : [{ ...baseHeaders, 'User-Agent': clientUA }];
-      for (const headers of attempts) {
-        try {
-          upstream = await fetchRaw(cand.href, {
-            timeout: 20000,
-            maxBytes: maxBytes || 40 * 1024 * 1024,
-            retries: 0,
-            headers,
-          });
-        } catch (e) {
-          lastErr = e;
-          upstream = null;
-          if (/响应过大/.test(String((e && e.message) || ''))) {
-            tooLarge = true;
-            break;
-          }
-        }
-        if (upstream && upstream.status < 400) {
-          // Cloudflare 挑战页也是 200，但类型是 text/html，要当失败处理
-          const ct = String(upstream.headers.get('content-type') || '');
-          if (/text\/html/i.test(ct)) {
-            lastErr = new Error('图床返回 Cloudflare 挑战页');
-            upstream = null;
+      try {
+        const isDonmaiCand = cand.hostname.endsWith('donmai.us');
+        const baseHeaders = {
+          Referer: IMG_HOSTS.find((r) => r.test.test(cand.hostname))?.referer || rule.referer,
+          Accept: 'image/avif,image/webp,image/apng,image/*,*/*;q=0.8',
+          ...(cand.hostname.endsWith('pximg.net') && conf.pixiv.cookie ? { Cookie: conf.pixiv.cookie } : {}),
+        };
+        // D站 图床：先匿名（公开图通常放行），失败再带 Cookie 过盾；
+        // 注意 UA 用客户端标识，别伪装浏览器，否则 CF 更容易直接挑战
+        const clientUA = `WanxiangJuhe/1.0 (by ${conf.danbooru?.login || 'anonymous'})`;
+        const attempts = isDonmaiCand
+          ? [
+              { ...baseHeaders, 'User-Agent': clientUA },
+              ...(conf.danbooru.cookie
+                ? [{ ...baseHeaders, 'User-Agent': clientUA, Cookie: conf.danbooru.cookie }]
+                : []),
+            ]
+          : [{ ...baseHeaders, 'User-Agent': clientUA }];
+        for (const headers of attempts) {
+          let up = null;
+          try {
+            up = await fetch(cand.href, {
+              headers,
+              redirect: 'follow',
+              signal: AbortSignal.timeout(30000),
+            });
+          } catch (e) {
+            lastErr = e;
             continue;
           }
-          break;
+          if (!up.ok) {
+            lastErr = new Error(`图片源返回 ${up.status}`);
+            try {
+              await up.body?.cancel();
+            } catch {
+              /* ignore */
+            }
+            continue;
+          }
+          // Cloudflare 挑战页也是 200，但类型是 text/html，要当失败处理
+          const ct = String(up.headers.get('content-type') || '');
+          if (/text\/html/i.test(ct)) {
+            lastErr = new Error('图床返回 Cloudflare 挑战页');
+            try {
+              await up.body?.cancel();
+            } catch {
+              /* ignore */
+            }
+            continue;
+          }
+          const type = ct.split(';')[0] || 'image/jpeg';
+          const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : type.includes('gif') ? 'gif' : 'jpg';
+          const clen = Number(up.headers.get('content-length') || 0) || 0;
+          if (maxBytes && clen && clen > maxBytes) {
+            lastErr = new Error('图片太大');
+            tooLarge = true;
+            try {
+              await up.body?.cancel();
+            } catch {
+              /* ignore */
+            }
+            break;
+          }
+          // 首次下载的图片边写缓存边流式发给浏览器，不用整张等完才开始显示
+          const finalFile = path.join(IMG_DIR, `${hash}.${ext}`);
+          const tmpFile = path.join(IMG_DIR, `${hash}.${ext}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+          const fileStream = fs.createWriteStream(tmpFile);
+          let fileError = null;
+          fileStream.on('error', (e) => {
+            fileError = e;
+          });
+          const srcStream = Readable.fromWeb(up.body);
+          let bytes = 0;
+          let clientClosed = false;
+          const onClose = () => {
+            if (!res.writableEnded) clientClosed = true;
+          };
+          res.on('close', onClose);
+          const outHeaders = {
+            'Content-Type': type,
+            'Cache-Control': 'public, max-age=604800, immutable',
+          };
+          if (clen) outHeaders['Content-Length'] = clen;
+          res.writeHead(200, outHeaders);
+          let streamErr = null;
+          try {
+            for await (const chunk of srcStream) {
+              if (clientClosed) throw new Error('客户端已断开');
+              bytes += chunk.length;
+              if (maxBytes && bytes > maxBytes) throw Object.assign(new Error('图片太大'), { tooLarge: true });
+              if (!res.write(chunk)) await once(res, 'drain');
+              if (!fileStream.write(chunk)) await once(fileStream, 'drain');
+              if (fileError) throw fileError;
+            }
+            await new Promise((resolve, reject) => fileStream.end((err) => (err ? reject(err) : resolve())));
+            if (fileError) throw fileError;
+          } catch (e) {
+            streamErr = e;
+          } finally {
+            res.removeListener('close', onClose);
+          }
+          if (streamErr) {
+            try {
+              fileStream.destroy();
+            } catch {
+              /* ignore */
+            }
+            try {
+              fs.unlinkSync(tmpFile);
+            } catch {
+              /* ignore */
+            }
+            lastErr = streamErr;
+            if (streamErr.tooLarge) tooLarge = true;
+            // 已经发过 200 响应头，只能断开让浏览器的图片走失败处理
+            try {
+              res.destroy();
+            } catch {
+              /* ignore */
+            }
+            return;
+          }
+          try {
+            fs.renameSync(tmpFile, finalFile);
+          } catch {
+            try {
+              fs.unlinkSync(tmpFile);
+            } catch {
+              /* ignore */
+            }
+          }
+          imgCacheRemember(hash, ext);
+          res.end();
+          return;
         }
-        if (upstream && upstream.status >= 400) lastErr = new Error(`图片源返回 ${upstream.status}`);
-        upstream = null;
+      } finally {
+        release();
       }
-      release();
       if (tooLarge) break;
-      if (upstream) break;
     }
     if (tooLarge) return sendError(res, 413, '图片太大，跳过加载高清');
-    if (!upstream) throw lastErr || new Error('图床全部失败');
-    if (maxBytes && upstream.buffer.length > maxBytes) return sendError(res, 413, '图片太大，跳过加载高清');
-    const type = String(upstream.headers.get('content-type') || 'image/jpeg').split(';')[0];
-    const ext = type.includes('png') ? 'png' : type.includes('webp') ? 'webp' : type.includes('gif') ? 'gif' : 'jpg';
-    fs.writeFileSync(path.join(IMG_DIR, `${hash}.${ext}`), upstream.buffer);
-    imgCacheRemember(hash, ext);
-    res.writeHead(200, {
-      'Content-Type': type,
-      'Content-Length': upstream.buffer.length,
-      'Cache-Control': 'public, max-age=604800, immutable',
-    });
-    res.end(upstream.buffer);
+    throw lastErr || new Error('图床全部失败');
   } catch (err) {
     if (/响应过大/.test(String((err && err.message) || ''))) return sendError(res, 413, '图片太大，跳过加载高清');
+    if (res.headersSent) {
+      try {
+        res.destroy();
+      } catch {
+        /* ignore */
+      }
+      return;
+    }
     sendError(res, 502, '图片下载失败：' + err.message);
   }
 }
@@ -972,12 +1068,16 @@ const server = http.createServer(async (req, res) => {
       const ext = path.extname(file);
       const data = fs.readFileSync(file);
       const noStore = ['.html', '.js', '.css'].includes(ext);
+      const textType = /^(text\/|application\/(json|javascript)|image\/svg)/i.test(MIME[ext] || '');
+      const useGzip = data.length > 1024 && textType && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+      const body = useGzip ? gzipSync(data, { level: 6 }) : data;
       res.writeHead(200, {
         'Content-Type': MIME[ext] || 'application/octet-stream',
-        'Content-Length': data.length,
+        'Content-Length': body.length,
         'Cache-Control': noStore ? 'no-store' : 'public, max-age=3600',
+        ...(useGzip ? { 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' } : {}),
       });
-      return res.end(data);
+      return res.end(body);
     }
 
     /* ---------------- API ---------------- */
@@ -1243,7 +1343,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (pathname === '/api/version' && req.method === 'GET') {
-      return sendJSON(res, 200, { build: '1.0.11', node: process.version, cwd: process.cwd() });
+      return sendJSON(res, 200, { build: '1.0.12', node: process.version, cwd: process.cwd() });
     }
 
     /* 检测项目库有没有新版本：服务端去问 GitHub，避免浏览器端被墙/被代理坑 */

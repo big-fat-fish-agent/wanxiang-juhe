@@ -6,7 +6,7 @@
 <title>万象聚合 -Tag-</title>
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png" />
 <link rel="apple-touch-icon" href="/logo.png" />
-<link rel="stylesheet" href="/styles.css?v=20270101c" />
+<link rel="stylesheet" href="/styles.css?v=20270101d" />
 </head>
 <body>
 <div class="app">
@@ -85,6 +85,16 @@
       <div class="changelog" id="changelog">
         <button type="button" class="changelog-btn" id="changelogBtn" aria-haspopup="true" aria-expanded="false" title="点击查看最近五个版本的更新">更新说明</button>
         <div class="changelog-pop" id="changelogPop" hidden>
+          <div class="cl-ver">
+            <b>1.0.12</b>
+            <ul>
+              <li>加载提速：P站多页候选改为并行请求；R18 / 历史点赞筛选明显更快</li>
+              <li>首屏加载按「填满当前屏幕所需行数」停止自动翻页，不再硬凑 60 张卡</li>
+              <li>未缓存图片改为边下载边写缓存并流式发给浏览器，首张图更早显示</li>
+              <li>搜索结果 JSON 和前端 JS/CSS/HTML 启用 gzip 压缩，传输体积明显减小</li>
+              <li>合集卡点击直接进入图片详情，不再先弹列表；合集列表整合到详情右侧并自上而下排列，点列表项即可切换</li>
+            </ul>
+          </div>
           <div class="cl-ver">
             <b>1.0.11</b>
             <ul>
@@ -726,6 +736,16 @@
           <a class="btn ghost" id="authorHome" target="_blank" rel="noreferrer" hidden>作者主页</a>
           <button class="btn spell" id="spellBtn" hidden title="从原图的 pnginfo 里读 Stable Diffusion 生成参数">法术解析</button>
         </div>
+        <div class="detail-collection" id="detailCollection" hidden>
+          <div class="dc-head">
+            <div class="dc-head-text">
+              <b id="dcTitle">合集</b>
+              <span id="dcSub"></span>
+            </div>
+            <a class="dc-link" id="dcLink" target="_blank" rel="noreferrer" hidden></a>
+          </div>
+          <div class="dc-list" id="dcList"></div>
+        </div>
         <div class="tag-groups" id="tagGroups"></div>
       </div>
     </div>
@@ -797,6 +817,6 @@
   </div>
 </div>
 
-<script src="/app.js?v=20270101c"></script>
+<script src="/app.js?v=20270101d"></script>
 </body>
 </html>

@@ -64,6 +64,9 @@
     hasMore: false,
     loading: false,
     current: null,
+    viewerList: [],
+    viewerIdx: 0,
+    collectionInfo: null,
     pages: [],
     pageIdx: 0,
     favorites: [],
@@ -877,13 +880,12 @@
     }
   }
 
-  /* 首屏至少 5 行 / 100 张卡：不够就自动续翻 */
+  /* 首屏至少 5 行：填满当前屏幕所需行数就停，不再硬凑 60 张卡 */
   function gridCols() {
     const tpl = getComputedStyle($('#grid')).gridTemplateColumns;
     const n = tpl.split(/\s+/).filter(Boolean).length;
     return n || 1;
   }
-  const MIN_CARDS = 60;
   function cardCount() {
     return groupEntries(state.posts).length;
   }
@@ -893,7 +895,7 @@
     // 筛选很严时，前面几页可能被筛成空页，不能一遇到空页就停
     while (!state.loading && state.hasMore && guard < 12) {
       const cards = cardCount();
-      if (cards >= MIN_CARDS && Math.ceil(cards / gridCols()) >= min) break;
+      if (Math.ceil(cards / gridCols()) >= min) break;
       guard += 1;
       const before = state.posts.length;
       await doSearch({ append: true });
@@ -1676,32 +1678,16 @@
     members.sort((a, b) => (state.series[a.id]?.order ?? 1e9) - (state.series[b.id]?.order ?? 1e9));
     const info = state.series[members[0].id] || {};
     const total = info.total ?? members.length;
-    $('#colTitle').textContent = info.title || '合集';
-    $('#colSub').textContent = `共 ${total} 张 · ${info.author || ''} · 本页已加载 ${members.length} 张`;
-    const link = $('#colLink');
-    if (info.url) {
-      link.href = info.url;
-      link.textContent = '打开系列页';
-      link.style.display = '';
-    } else {
-      link.style.display = 'none';
-    }
-    $('#colGrid').innerHTML = members
-      .map(
-        (p, i) => `<div class="col-item" data-source="${esc(p.source)}" data-id="${esc(p.id)}">
-          <span class="order">${i + 1}</span>
-          <img src="${imgUrl(p.thumb || p.preview, p.source)}" alt="" loading="lazy" decoding="async" onerror="wxImgFail(this)" />
-          <span>${esc(p.title || '#' + p.id)}</span>
-        </div>`
-      )
-      .join('');
-    $$('#colGrid .col-item').forEach((el) =>
-      el.addEventListener('click', () => {
-        $('#colMask').hidden = true;
-        openDetail(el.dataset.source, el.dataset.id, { list: members });
-      })
-    );
-    $('#colMask').hidden = false;
+    openDetail(members[0].source, members[0].id, {
+      list: members,
+      startIdx: 0,
+      collection: {
+        title: info.title || '合集',
+        sub: `共 ${total} 张 · ${info.author || ''} · 本页已加载 ${members.length} 张`,
+        link: info.url || '',
+        linkText: '打开系列页',
+      },
+    });
   }
 
   function openPosts(key) {
@@ -1710,32 +1696,16 @@
     const first = members[0];
     const title =
       first.title || (first.tags || []).slice(0, 2).map((t) => t.cn || t.name).join(' · ') || `合集 ${members.length} 张`;
-    $('#colTitle').textContent = title;
-    $('#colSub').textContent = `共 ${members.length} 张 · ${first.artist?.name || ''}`;
-    const link = $('#colLink');
-    if (key) {
-      link.href = key;
-      link.textContent = '打开原始页';
-      link.style.display = '';
-    } else {
-      link.style.display = 'none';
-    }
-    $('#colGrid').innerHTML = members
-      .map(
-        (p, i) => `<div class="col-item" data-source="${esc(p.source)}" data-id="${esc(p.id)}">
-          <span class="order">${i + 1}</span>
-          <img src="${imgUrl(p.thumb || p.preview, p.source)}" alt="" loading="lazy" />
-          <span>#${esc(p.id)}</span>
-        </div>`
-      )
-      .join('');
-    $$('#colGrid .col-item').forEach((el, idx) =>
-      el.addEventListener('click', () => {
-        $('#colMask').hidden = true;
-        openDetail(el.dataset.source, el.dataset.id, { list: members, startIdx: idx });
-      })
-    );
-    $('#colMask').hidden = false;
+    openDetail(first.source, first.id, {
+      list: members,
+      startIdx: 0,
+      collection: {
+        title,
+        sub: `共 ${members.length} 张 · ${first.artist?.name || ''}`,
+        link: key || '',
+        linkText: '打开原始页',
+      },
+    });
   }
 
   async function openPages(uid) {
@@ -2096,6 +2066,48 @@
     return chips.join('');
   }
 
+  function renderDetailCollection() {
+    const box = $('#detailCollection');
+    if (!box) return;
+    const list = state.viewerList || [];
+    if (list.length < 2) {
+      box.hidden = true;
+      return;
+    }
+    const info = state.collectionInfo || {};
+    $('#dcTitle').textContent = info.title || '合集';
+    $('#dcSub').textContent = info.sub || `共 ${list.length} 张`;
+    const link = $('#dcLink');
+    if (info.link) {
+      link.href = info.link;
+      link.textContent = info.linkText || '打开原始页';
+      link.hidden = false;
+    } else {
+      link.hidden = true;
+    }
+    $('#dcList').innerHTML = list
+      .map((p, i) => {
+        const thumb = p.thumb || p.preview || p.full || '';
+        return `<button type="button" class="dc-item${i === state.viewerIdx ? ' current' : ''}" data-idx="${i}" title="${esc(p.title || '#' + p.id)}">
+          <span class="dc-num">${i + 1}</span>
+          ${thumb ? `<img src="${imgUrl(thumb, p.source)}" alt="" loading="lazy" decoding="async" />` : '<span class="dc-thumb-ph"></span>'}
+          <span class="dc-title">${esc(p.title || '#' + p.id)}</span>
+        </button>`;
+      })
+      .join('');
+    $$('#dcList .dc-item').forEach((el) =>
+      el.addEventListener('click', () => {
+        const idx = Number(el.dataset.idx);
+        const item = state.viewerList[idx];
+        if (!item) return;
+        openDetail(item.source, item.id, { list: state.viewerList, startIdx: idx, collection: state.collectionInfo });
+      })
+    );
+    box.hidden = false;
+    const cur = $('#dcList .dc-item.current');
+    if (cur) cur.scrollIntoView({ block: 'nearest' });
+  }
+
   function renderDetail(p) {
     state.current = p;
     $('#detailTitle').textContent = p.title || `#${p.id}`;
@@ -2149,6 +2161,8 @@
     $('#favBtn').classList.toggle('on', fav);
     $('#favBtn').textContent = fav ? '★' : '☆';
 
+    renderDetailCollection();
+
     $$('#tagGroups .tag').forEach((el) =>
       el.addEventListener('click', () => {
         closeModal();
@@ -2168,9 +2182,11 @@
           ? opts.startIdx
           : opts.list.findIndex((x) => x.source === source && String(x.id) === String(id))
       );
+      if (opts.collection) state.collectionInfo = opts.collection;
     } else {
       state.viewerList = [];
       state.viewerIdx = 0;
+      state.collectionInfo = null;
     }
     state.pageIdx = typeof opts.startPage === 'number' ? opts.startPage : 0;
     $('#modalMask').hidden = false;
